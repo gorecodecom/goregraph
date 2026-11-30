@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path"
@@ -13,13 +14,112 @@ import (
 
 var unityDocumentHeader = regexp.MustCompile(`(?m)^--- !u!([0-9]+) &(-?[0-9]+)(?: stripped)?[ \t]*\r?$`)
 var unityGUID = regexp.MustCompile(`^[a-fA-F0-9]{32}$`)
+var unityTagDirective = regexp.MustCompile(`(?m)^%TAG[^\r\n]*`)
 
-type unitySource struct {
-	file FileRecord
-	body string
+// unityFile is the compact result of decoding one Unity source. It keeps only
+// what asset resolution needs, so no file body or YAML tree outlives its parse.
+type unityFile struct {
+	path         string
+	guid         string
+	invalidMeta  bool
+	invalidAsset bool
+	objects      []unityObject
 }
 
-func analyzeUnityAssets(files []FileRecord, sources []unitySource, csharp ProjectSymbolFacts, codeSources ...[]csharpSource) (AssetIndexRecord, ProjectSymbolFacts) {
+type unityObject struct {
+	node       AssetNodeRecord
+	references []AssetReferenceRecord
+	serialized unitySerialized
+}
+
+type unitySerialized struct {
+	keys      []unityKey
+	callbacks []unityCallback
+}
+
+type unityKey struct {
+	name string
+	line int
+}
+
+type unityCallback struct {
+	prefix string
+	method string
+	mode   string
+	line   int
+}
+
+// parseUnityFile decodes one Unity source document by document so at most one
+// YAML tree is alive at a time.
+func parseUnityFile(ctx context.Context, file FileRecord, body string) (unityFile, error) {
+	parsed := unityFile{path: file.Path}
+	if err := ctx.Err(); err != nil {
+		return parsed, err
+	}
+	if path.Ext(file.Path) == ".meta" {
+		var meta struct {
+			GUID string `yaml:"guid"`
+		}
+		if err := yaml.Unmarshal([]byte(body), &meta); err != nil {
+			parsed.invalidMeta = true
+		} else if unityGUID.MatchString(meta.GUID) {
+			parsed.guid = strings.ToLower(meta.GUID)
+		}
+	}
+	headers := unityDocumentHeader.FindAllStringSubmatchIndex(body, -1)
+	if len(headers) == 0 {
+		return parsed, nil
+	}
+	normalized := unityDocumentHeader.ReplaceAllString(body, "---")
+	normalized = unityTagDirective.ReplaceAllString(normalized, "# Unity tag directive")
+	decoder := yaml.NewDecoder(strings.NewReader(normalized))
+	for document := 0; ; document++ {
+		if err := ctx.Err(); err != nil {
+			return parsed, err
+		}
+		var node yaml.Node
+		err := decoder.Decode(&node)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			parsed.invalidAsset = true
+			break
+		}
+		if document >= len(headers) || len(node.Content) == 0 {
+			continue
+		}
+		header := headers[document]
+		// A substring would keep the whole file body reachable through the record.
+		localID := strings.Clone(body[header[4]:header[5]])
+		root := node.Content[0]
+		if root.Kind != yaml.MappingNode || len(root.Content) < 2 {
+			continue
+		}
+		kind := root.Content[0].Value
+		values := root.Content[1]
+		name := unityScalar(values, "m_Name")
+		if name == "" {
+			name = kind + " " + localID
+		}
+		object := AssetNodeRecord{ID: stableID("unity-object", file.Path, localID), File: file.Path, Line: root.Line, Language: "unity", Kind: kind, Name: name, LocalID: localID, Properties: map[string]any{}}
+		for _, key := range []string{"m_IsActive", "m_Enabled", "m_Layer", "m_TagString", "m_LoopTime", "m_Speed", "m_IsTrigger", "m_Weight", "m_ApplyRootMotion"} {
+			if value := unityScalar(values, key); value != "" {
+				object.Properties[key] = value
+			}
+		}
+		compact := unityObject{node: object}
+		unityReferences(values, "", object, &compact.references)
+		for i := 0; i+1 < len(values.Content); i += 2 {
+			compact.serialized.keys = append(compact.serialized.keys, unityKey{name: values.Content[i].Value, line: values.Content[i].Line})
+		}
+		unityCallbacks(values, "", &compact.serialized.callbacks)
+		parsed.objects = append(parsed.objects, compact)
+	}
+	return parsed, nil
+}
+
+func analyzeUnityAssets(files []FileRecord, sources []unityFile, csharp ProjectSymbolFacts, codeSources ...[]csharpSource) (AssetIndexRecord, ProjectSymbolFacts) {
 	index := AssetIndexRecord{SchemaVersion: 1, Nodes: []AssetNodeRecord{}, References: []AssetReferenceRecord{}, Diagnostics: []AssetDiagnosticRecord{}}
 	facts := ProjectSymbolFacts{}
 	byFile := map[string]FileRecord{}
@@ -29,24 +129,20 @@ func analyzeUnityAssets(files []FileRecord, sources []unitySource, csharp Projec
 		byFile[file.Path] = file
 	}
 	for _, source := range sources {
-		if path.Ext(source.file.Path) != ".meta" {
+		if path.Ext(source.path) != ".meta" {
 			continue
 		}
-		var meta struct {
-			GUID string `yaml:"guid"`
-		}
-		if err := yaml.Unmarshal([]byte(source.body), &meta); err != nil {
-			index.Diagnostics = append(index.Diagnostics, AssetDiagnosticRecord{File: source.file.Path, Line: 1, Code: "unity_invalid_metadata", Message: "Unity metadata is not valid YAML"})
+		if source.invalidMeta {
+			index.Diagnostics = append(index.Diagnostics, AssetDiagnosticRecord{File: source.path, Line: 1, Code: "unity_invalid_metadata", Message: "Unity metadata is not valid YAML"})
 			continue
 		}
-		if !unityGUID.MatchString(meta.GUID) {
+		if source.guid == "" {
 			continue
 		}
-		target := strings.TrimSuffix(source.file.Path, ".meta")
-		meta.GUID = strings.ToLower(meta.GUID)
+		target := strings.TrimSuffix(source.path, ".meta")
 		if _, exists := byFile[target]; exists {
-			byGUID[meta.GUID] = append(byGUID[meta.GUID], target)
-			guidByFile[target] = meta.GUID
+			byGUID[source.guid] = append(byGUID[source.guid], target)
+			guidByFile[target] = source.guid
 		}
 	}
 	for _, targets := range byGUID {
@@ -58,7 +154,7 @@ func analyzeUnityAssets(files []FileRecord, sources []unitySource, csharp Projec
 		}
 	}
 	objects := map[string]AssetNodeRecord{}
-	serialized := map[string]*yaml.Node{}
+	serialized := map[string]unitySerialized{}
 	roots := map[string]AssetNodeRecord{}
 	for _, file := range files {
 		if file.Language != "unity" && guidByFile[file.Path] == "" {
@@ -72,49 +168,17 @@ func analyzeUnityAssets(files []FileRecord, sources []unitySource, csharp Projec
 		index.Nodes = append(index.Nodes, node)
 	}
 	for _, source := range sources {
-		headers := unityDocumentHeader.FindAllStringSubmatchIndex(source.body, -1)
-		if len(headers) == 0 {
-			continue
-		}
-		normalized := unityDocumentHeader.ReplaceAllString(source.body, "---")
-		normalized = regexp.MustCompile(`(?m)^%TAG[^\r\n]*`).ReplaceAllString(normalized, "# Unity tag directive")
-		decoder := yaml.NewDecoder(strings.NewReader(normalized))
-		for document := 0; ; document++ {
-			var node yaml.Node
-			err := decoder.Decode(&node)
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				index.Diagnostics = append(index.Diagnostics, AssetDiagnosticRecord{File: source.file.Path, Line: 1, Code: "unity_invalid_asset", Message: "Unity asset contains unsupported or malformed serialized YAML"})
-				break
-			}
-			if document >= len(headers) || len(node.Content) == 0 {
-				continue
-			}
-			header := headers[document]
-			localID := source.body[header[4]:header[5]]
-			root := node.Content[0]
-			if root.Kind != yaml.MappingNode || len(root.Content) < 2 {
-				continue
-			}
-			kind := root.Content[0].Value
-			values := root.Content[1]
-			name := unityScalar(values, "m_Name")
-			if name == "" {
-				name = kind + " " + localID
-			}
-			object := AssetNodeRecord{ID: stableID("unity-object", source.file.Path, localID), File: source.file.Path, Line: root.Line, Language: "unity", Kind: kind, Name: name, LocalID: localID, GUID: guidByFile[source.file.Path], Properties: map[string]any{}}
-			for _, key := range []string{"m_IsActive", "m_Enabled", "m_Layer", "m_TagString", "m_LoopTime", "m_Speed", "m_IsTrigger", "m_Weight", "m_ApplyRootMotion"} {
-				if value := unityScalar(values, key); value != "" {
-					object.Properties[key] = value
-				}
-			}
-			objects[source.file.Path+"#"+localID] = object
-			serialized[object.ID] = values
+		for _, compact := range source.objects {
+			object := compact.node
+			object.GUID = guidByFile[source.path]
+			objects[source.path+"#"+object.LocalID] = object
+			serialized[object.ID] = compact.serialized
 			index.Nodes = append(index.Nodes, object)
-			index.References = append(index.References, AssetReferenceRecord{From: roots[source.file.Path].ID, To: object.ID, File: source.file.Path, Line: root.Line, Property: "contains", Resolution: SymbolResolutionExact, Reason: "serialized object belongs to asset document"})
-			unityReferences(values, "", object, &index.References)
+			index.References = append(index.References, AssetReferenceRecord{From: roots[source.path].ID, To: object.ID, File: source.path, Line: object.Line, Property: "contains", Resolution: SymbolResolutionExact, Reason: "serialized object belongs to asset document"})
+			index.References = append(index.References, compact.references...)
+		}
+		if source.invalidAsset {
+			index.Diagnostics = append(index.Diagnostics, AssetDiagnosticRecord{File: source.path, Line: 1, Code: "unity_invalid_asset", Message: "Unity asset contains unsupported or malformed serialized YAML"})
 		}
 	}
 	for i := range index.References {
@@ -213,6 +277,29 @@ func unityScalar(node *yaml.Node, key string) string {
 	}
 	return ""
 }
+
+// unityCallbacks mirrors the traversal of persistent UnityEvent calls so the
+// decoded tree can be released before callbacks are linked to code.
+func unityCallbacks(node *yaml.Node, prefix string, result *[]unityCallback) {
+	switch node.Kind {
+	case yaml.MappingNode:
+		if name := unityScalar(node, "m_MethodName"); name != "" && strings.Contains(prefix, "m_PersistentCalls.m_Calls[") {
+			*result = append(*result, unityCallback{prefix: prefix, method: name, mode: unityScalar(node, "m_Mode"), line: node.Line})
+		}
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key := node.Content[i].Value
+			if prefix != "" {
+				key = prefix + "." + key
+			}
+			unityCallbacks(node.Content[i+1], key, result)
+		}
+	case yaml.SequenceNode:
+		for i, child := range node.Content {
+			unityCallbacks(child, fmt.Sprintf("%s[%d]", prefix, i), result)
+		}
+	}
+}
+
 func unityReferences(node *yaml.Node, prefix string, from AssetNodeRecord, result *[]AssetReferenceRecord) {
 	if node.Kind == yaml.AliasNode {
 		return

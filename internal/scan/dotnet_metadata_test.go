@@ -59,7 +59,7 @@ func TestUnityAssemblyGUIDAndReferenceFolderBindings(t *testing.T) {
 	} {
 		MergeProjectSymbolFacts(&metadata, extractDotnetMetadata(FileRecord{Path: item.file}, item.body))
 	}
-	inventory := []unitySource{{FileRecord{Path: "Assets/Core/Core.asmdef.meta"}, "guid: " + guid}}
+	inventory := []unityFile{{path: "Assets/Core/Core.asmdef.meta", guid: guid}}
 	resolved := resolveDotnetMetadata(metadata, inventory)
 	for _, ref := range resolved.References {
 		if ref.Resolution != SymbolResolutionExact || ref.To != "Assets/Core/Core.asmdef" {
@@ -71,7 +71,7 @@ func TestUnityAssemblyGUIDAndReferenceFolderBindings(t *testing.T) {
 	if !sources[0].visibleModules["Assets/Core/Core.asmdef"] || sources[1].module != "Assets/Core/Core.asmdef" {
 		t.Fatalf("assembly boundaries lost: %#v", sources)
 	}
-	inventory = append(inventory, unitySource{FileRecord{Path: "Assets/Other.png.meta"}, "guid: " + guid})
+	inventory = append(inventory, unityFile{path: "Assets/Other.png.meta", guid: guid})
 	duplicates := resolveDotnetMetadata(metadata, inventory)
 	for _, ref := range duplicates.References {
 		if ref.Resolution != SymbolResolutionAmbiguous || !ref.NonPromotable || ref.ToSymbolID != "" {

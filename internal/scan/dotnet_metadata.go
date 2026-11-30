@@ -5,8 +5,6 @@ import (
 	"encoding/xml"
 	"path"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 )
 
 func extractDotnetMetadata(file FileRecord, body string) ProjectSymbolFacts {
@@ -80,7 +78,7 @@ func dotnetMetadataReference(file FileRecord, from RichSymbolRecord, target, kin
 	return RichRelationRecord{ID: stableID("dotnet-ref", from.ID, kind, target), From: file.Path, To: target, Type: kind, Language: "csharp", Analyzer: from.Analyzer, FromSymbolID: from.ID, TargetQualifiedName: target, Line: 1, SourceLocation: sourceLocation(1), Resolution: SymbolResolutionUnresolved, NonPromotable: true, Confidence: "EXTRACTED", ConfidenceScore: 1, Reason: "literal dependency declaration; referenced project or package is not resolved or executed"}
 }
 
-func resolveDotnetMetadata(facts ProjectSymbolFacts, inventories ...[]unitySource) ProjectSymbolFacts {
+func resolveDotnetMetadata(facts ProjectSymbolFacts, inventories ...[]unityFile) ProjectSymbolFacts {
 	facts.References = append([]RichRelationRecord(nil), facts.References...)
 	byFile := map[string]RichSymbolRecord{}
 	byName := map[string][]RichSymbolRecord{}
@@ -94,19 +92,12 @@ func resolveDotnetMetadata(facts ProjectSymbolFacts, inventories ...[]unitySourc
 	}
 	for _, inventory := range inventories {
 		for _, source := range inventory {
-			if !strings.HasSuffix(source.file.Path, ".meta") {
+			if !strings.HasSuffix(source.path, ".meta") || source.guid == "" {
 				continue
 			}
-			var meta struct {
-				GUID string `yaml:"guid"`
-			}
-			if yaml.Unmarshal([]byte(source.body), &meta) != nil || !unityGUID.MatchString(meta.GUID) {
-				continue
-			}
-			guidOwners[strings.ToLower(meta.GUID)]++
-			if symbol, ok := byFile[strings.TrimSuffix(source.file.Path, ".meta")]; ok {
-				guid := strings.ToLower(meta.GUID)
-				byGUID[guid] = append(byGUID[guid], symbol)
+			guidOwners[source.guid]++
+			if symbol, ok := byFile[strings.TrimSuffix(source.path, ".meta")]; ok {
+				byGUID[source.guid] = append(byGUID[source.guid], symbol)
 			}
 		}
 	}

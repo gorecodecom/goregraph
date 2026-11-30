@@ -236,7 +236,7 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 	var index Index
 	javaBodies := map[string]string{}
 	var csharpSources []csharpSource
-	var unitySources []unitySource
+	var unityFiles []unityFile
 	var swiftSources []swiftSource
 	var dartSources []dartSource
 	var supplementarySources []supplementarySource
@@ -312,7 +312,11 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 			exportSources = append(exportSources, assetExportSource{record, text})
 		}
 		if record.Language == "unity" {
-			unitySources = append(unitySources, unitySource{record, text})
+			parsed, err := parseUnityFile(ctx, record, text)
+			if err != nil {
+				return err
+			}
+			unityFiles = append(unityFiles, parsed)
 		}
 		if source, ok := extractAgentAuditSource(record, text); ok {
 			index.AuditSources = append(index.AuditSources, source)
@@ -396,7 +400,7 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 				scriptFacts.Declarations[factIndex].Limitations = append([]string(nil), index.scriptConfigLimitations...)
 			}
 		}
-		dotnetFacts = resolveDotnetMetadata(dotnetFacts, unitySources)
+		dotnetFacts = resolveDotnetMetadata(dotnetFacts, unityFiles)
 		assignCSharpModules(csharpSources, dotnetFacts)
 		index.CSharp = analyzeCSharpProject(csharpSources)
 		assignSwiftTargets(swiftSources, swiftMetadata)
@@ -421,7 +425,7 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 		MergeProjectSymbolFacts(&index.SymbolFacts, index.Supplementary.facts)
 		MergeProjectSymbolFacts(&index.SymbolFacts, scriptFacts)
 		var assetFacts ProjectSymbolFacts
-		index.Assets, assetFacts = analyzeUnityAssets(index.Files, unitySources, index.CSharp.facts, csharpSources)
+		index.Assets, assetFacts = analyzeUnityAssets(index.Files, unityFiles, index.CSharp.facts, csharpSources)
 		MergeProjectSymbolFacts(&index.SymbolFacts, assetFacts)
 		exports, exportFacts := analyzeAssetExports(index.Files, exportSources)
 		mergeAssetIndex(&index.Assets, exports)

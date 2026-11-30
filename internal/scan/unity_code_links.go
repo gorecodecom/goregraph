@@ -3,12 +3,10 @@ package scan
 import (
 	"fmt"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // Serialized callbacks describe saved event wiring, not observed method execution.
-func linkUnitySerializedCode(index *AssetIndexRecord, facts *ProjectSymbolFacts, serialized map[string]*yaml.Node, csharp ProjectSymbolFacts, codeSources ...[]csharpSource) {
+func linkUnitySerializedCode(index *AssetIndexRecord, facts *ProjectSymbolFacts, serialized map[string]unitySerialized, csharp ProjectSymbolFacts, codeSources ...[]csharpSource) {
 	scripts := map[string][]RichSymbolRecord{}
 	declarations := map[string]RichSymbolRecord{}
 	types := map[string][]RichSymbolRecord{}
@@ -68,79 +66,57 @@ func linkUnitySerializedCode(index *AssetIndexRecord, facts *ProjectSymbolFacts,
 		}
 	}
 	for _, object := range index.Nodes {
-		values := serialized[object.ID]
-		if values == nil {
+		values, ok := serialized[object.ID]
+		if !ok {
 			continue
 		}
 		if owners := scripts[object.ID]; len(owners) == 1 && len(owners[0].Limitations) == 1 {
-			for i := 0; i+1 < len(values.Content); i += 2 {
-				key := values.Content[i]
-				fields := csharpInheritedMembers(sourceByFile[owners[0].File], owners[0].QualifiedName, key.Value, members, codeSourcesOrEmpty(codeSources), types, map[string]bool{})
+			for _, key := range values.keys {
+				fields := csharpInheritedMembers(sourceByFile[owners[0].File], owners[0].QualifiedName, key.name, members, codeSourcesOrEmpty(codeSources), types, map[string]bool{})
 				for _, member := range fields {
 					field := member.symbol
 					if field.Kind != "field" && field.Kind != "property" || len(fields) != 1 || len(field.Limitations) != 1 {
 						continue
 					}
-					facts.References = append(facts.References, RichRelationRecord{ID: stableID("unity-field", object.ID, field.ID), From: object.File, To: field.File, Type: "serialized_field", Language: "unity", Analyzer: "unity-serialized", Line: key.Line, SourceLocation: sourceLocation(key.Line), FromSymbolID: object.ID, ToSymbolID: field.ID, TargetQualifiedName: field.QualifiedName, Internal: true, Resolution: SymbolResolutionExact, Confidence: "EXTRACTED", ConfidenceScore: 1, Reason: "serialized property name matches the script declaration; serialization lifecycle is not executed"})
+					facts.References = append(facts.References, RichRelationRecord{ID: stableID("unity-field", object.ID, field.ID), From: object.File, To: field.File, Type: "serialized_field", Language: "unity", Analyzer: "unity-serialized", Line: key.line, SourceLocation: sourceLocation(key.line), FromSymbolID: object.ID, ToSymbolID: field.ID, TargetQualifiedName: field.QualifiedName, Internal: true, Resolution: SymbolResolutionExact, Confidence: "EXTRACTED", ConfidenceScore: 1, Reason: "serialized property name matches the script declaration; serialization lifecycle is not executed"})
 				}
 			}
 		}
-		var visit func(*yaml.Node, string)
-		visit = func(node *yaml.Node, prefix string) {
-			if node.Kind == yaml.AliasNode {
-				return
+		for _, callback := range values.callbacks {
+			prefix, name := callback.prefix, callback.method
+			target := targets[object.ID+"/"+prefix+".m_Target"]
+			ref := RichRelationRecord{ID: stableID("unity-callback", object.ID, prefix, name), From: object.File, To: name, Type: "persistent_callback", Language: "unity", Analyzer: "unity-serialized", Line: callback.line, SourceLocation: sourceLocation(callback.line), FromSymbolID: object.ID, TargetQualifiedName: name, Resolution: SymbolResolutionUnresolved, NonPromotable: true, Confidence: "INFERRED", Reason: "saved UnityEvent callback; target script or signature is not uniquely verified"}
+			expected := map[string]string{"1": "", "3": "int", "4": "float", "5": "string", "6": "bool"}
+			parameter, knownMode := expected[callback.mode]
+			if callback.mode == "0" && len(scripts[object.ID]) == 1 && len(scripts[object.ID][0].Limitations) == 1 && len(codeSources) == 1 {
+				parameter, knownMode = unityEventParameters(codeSources[0], scripts[object.ID][0], strings.Split(prefix, ".")[0], members, types)
 			}
-			if node.Kind == yaml.MappingNode {
-				name := unityScalar(node, "m_MethodName")
-				if name != "" && strings.Contains(prefix, "m_PersistentCalls.m_Calls[") {
-					target := targets[object.ID+"/"+prefix+".m_Target"]
-					ref := RichRelationRecord{ID: stableID("unity-callback", object.ID, prefix, name), From: object.File, To: name, Type: "persistent_callback", Language: "unity", Analyzer: "unity-serialized", Line: node.Line, SourceLocation: sourceLocation(node.Line), FromSymbolID: object.ID, TargetQualifiedName: name, Resolution: SymbolResolutionUnresolved, NonPromotable: true, Confidence: "INFERRED", Reason: "saved UnityEvent callback; target script or signature is not uniquely verified"}
-					mode := unityScalar(node, "m_Mode")
-					expected := map[string]string{"1": "", "3": "int", "4": "float", "5": "string", "6": "bool"}
-					parameter, knownMode := expected[mode]
-					if mode == "0" && len(scripts[object.ID]) == 1 && len(scripts[object.ID][0].Limitations) == 1 && len(codeSources) == 1 {
-						parameter, knownMode = unityEventParameters(codeSources[0], scripts[object.ID][0], strings.Split(prefix, ".")[0], members, types)
+			var candidates []RichSymbolRecord
+			if owners := scripts[target]; len(owners) == 1 && len(owners[0].Limitations) == 1 {
+				methods := csharpInheritedMembers(sourceByFile[owners[0].File], owners[0].QualifiedName, name, members, codeSourcesOrEmpty(codeSources), types, map[string]bool{})
+				for _, member := range methods {
+					method := member.symbol
+					if method.Kind != "method" || member.typeName != "void" || member.static {
+						continue
 					}
-					var candidates []RichSymbolRecord
-					if owners := scripts[target]; len(owners) == 1 && len(owners[0].Limitations) == 1 {
-						methods := csharpInheritedMembers(sourceByFile[owners[0].File], owners[0].QualifiedName, name, members, codeSourcesOrEmpty(codeSources), types, map[string]bool{})
-						for _, member := range methods {
-							method := member.symbol
-							if method.Kind != "method" || member.typeName != "void" || member.static {
-								continue
-							}
-							if knownMode && !strings.HasSuffix(method.QualifiedName, "("+parameter+")") {
-								continue
-							}
-							candidates = append(candidates, method)
-							ref.CandidateSymbolIDs = append(ref.CandidateSymbolIDs, method.ID)
-						}
+					if knownMode && !strings.HasSuffix(method.QualifiedName, "("+parameter+")") {
+						continue
 					}
-					if len(candidates) > 1 {
-						ref.Resolution = SymbolResolutionAmbiguous
-					}
-					if len(candidates) == 1 && knownMode && len(candidates[0].Limitations) == 1 {
-						method := candidates[0]
-						ref.To, ref.ToSymbolID, ref.TargetQualifiedName = method.File, method.ID, method.QualifiedName
-						ref.Resolution, ref.NonPromotable, ref.Internal, ref.Confidence, ref.ConfidenceScore = SymbolResolutionExact, false, true, "EXTRACTED", 1
-						ref.Reason = "persistent UnityEvent target script and fixed listener signature match; event activation is not execution proof"
-					}
-					facts.References = append(facts.References, ref)
-				}
-				for i := 0; i+1 < len(node.Content); i += 2 {
-					key := node.Content[i].Value
-					if prefix != "" {
-						key = prefix + "." + key
-					}
-					visit(node.Content[i+1], key)
-				}
-			} else if node.Kind == yaml.SequenceNode {
-				for i, child := range node.Content {
-					visit(child, fmt.Sprintf("%s[%d]", prefix, i))
+					candidates = append(candidates, method)
+					ref.CandidateSymbolIDs = append(ref.CandidateSymbolIDs, method.ID)
 				}
 			}
+			if len(candidates) > 1 {
+				ref.Resolution = SymbolResolutionAmbiguous
+			}
+			if len(candidates) == 1 && knownMode && len(candidates[0].Limitations) == 1 {
+				method := candidates[0]
+				ref.To, ref.ToSymbolID, ref.TargetQualifiedName = method.File, method.ID, method.QualifiedName
+				ref.Resolution, ref.NonPromotable, ref.Internal, ref.Confidence, ref.ConfidenceScore = SymbolResolutionExact, false, true, "EXTRACTED", 1
+				ref.Reason = "persistent UnityEvent target script and fixed listener signature match; event activation is not execution proof"
+			}
+			facts.References = append(facts.References, ref)
 		}
-		visit(values, "")
 	}
 }
 
