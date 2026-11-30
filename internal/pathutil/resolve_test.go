@@ -51,3 +51,27 @@ func TestResolveSymlinkUsesTargetIdentity(t *testing.T) {
 		t.Fatalf("alias resolved to %q instead of %q: %v", got, want, err)
 	}
 }
+
+func TestResolveRelativePathReturnsAbsolutePath(t *testing.T) {
+	root := t.TempDir()
+	want, err := Resolve(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(previous); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got, err := Resolve(".")
+	if err != nil || got != want || !filepath.IsAbs(got) {
+		t.Fatalf("relative path resolved to %q instead of %q: %v", got, want, err)
+	}
+}

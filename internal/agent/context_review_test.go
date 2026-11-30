@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -126,5 +127,42 @@ func TestReviewContextConfidenceAndFallback(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReviewContextAcceptsRelativeRoot(t *testing.T) {
+	root := t.TempDir()
+	writeContextSourceFile(t, root, filepath.Join("keeper", "RouteAuthorization.java"), "class RouteAuthorization { void execute() {} }\n")
+	index := scan.AgentContextIndexRecord{SchemaVersion: scan.SchemaVersion, Facts: []scan.AgentContextFactRecord{{
+		ID: "RouteAuthorization", Project: "keeper", File: "RouteAuthorization.java",
+		Kind: "symbol", Name: "RouteAuthorization", Qualified: "RouteAuthorization",
+		Line: 1, EndLine: 1, Confidence: "EXACT",
+	}}}
+	loaded := loadedContextIndex{Index: index, ScopeRoot: root, Workspace: true}
+	previous, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(filepath.Join(root, "keeper")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(previous); err != nil {
+			t.Fatal(err)
+		}
+	})
+	request, err := normalizeContextRequest(ContextRequest{
+		Root: ".", Mode: "review", ProtocolVersion: AdaptiveV2, Query: "RouteAuthorization",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack, err := buildReviewContext(loaded, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pack.SourceSections) != 1 || len(pack.Review) != 1 || len(pack.Review[0].Sections) != 1 ||
+		pack.FallbackRequired || pack.Confidence != "MEDIUM" {
+		t.Fatalf("relative root review pack: %+v", pack)
 	}
 }
