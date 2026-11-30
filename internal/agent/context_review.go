@@ -47,9 +47,8 @@ func buildReviewContext(loaded loadedContextIndex, request ContextRequest) (Cont
 	pack := ContextPack{
 		Schema: scan.SchemaVersion, Mode: "review", Query: request.Query,
 		Freshness: loaded.Index.Generated, BudgetTokens: request.BudgetTokens,
-		Confidence: "LOW", SourceCoverage: "none", FallbackRequired: true,
-		FallbackReason: "review_evidence_partial",
-		Uncertainties:  []ContextUncertainty{{Scope: "review", Reason: "Selected source candidates do not establish complete review coverage or runtime behavior."}},
+		Confidence: "LOW", SourceCoverage: "none",
+		Uncertainties: []ContextUncertainty{{Scope: "review", Reason: "Selected source candidates do not establish complete review coverage or runtime behavior."}},
 	}
 	if request.ProtocolVersion == AdaptiveV2 {
 		pack.ProtocolVersion = AdaptiveV2
@@ -137,6 +136,7 @@ func buildReviewContext(loaded loadedContextIndex, request ContextRequest) (Cont
 			}
 		}
 	}
+	pack = finalizeReviewConfidence(pack)
 	identities := []string{"review", root, request.Query, fmt.Sprint(request.MaxFiles, ":", request.BudgetTokens)}
 	for _, section := range pack.SourceSections {
 		identities = append(identities, section.Project, section.Path, section.ReadReceipt)
@@ -150,4 +150,39 @@ func buildReviewContext(loaded loadedContextIndex, request ContextRequest) (Cont
 		return ContextPack{}, fmt.Errorf("review topics exceed context budget; shorten the topics or split the review")
 	}
 	return measured, nil
+}
+
+// finalizeReviewConfidence derives confidence and fallback from the delivered
+// evidence. Review sections are candidates, so confidence never exceeds MEDIUM.
+// Sections from an index that is stale or invalid are withheld.
+func finalizeReviewConfidence(pack ContextPack) ContextPack {
+	reason := adaptiveHealthFallbackReason(pack)
+	if reason == ContextFallbackIndexStale {
+		pack.SourceSections = nil
+		for i := range pack.Review {
+			pack.Review[i].Sections = nil
+			pack.Review[i].Gap = "Index is not current; refresh it before relying on review evidence."
+		}
+	}
+	covered := 0
+	for _, topic := range pack.Review {
+		if len(topic.Sections) > 0 {
+			covered++
+		}
+	}
+	switch {
+	case reason != "":
+		pack.FallbackRequired, pack.FallbackReason, pack.Confidence = true, reason, "LOW"
+	case covered == 0:
+		pack.FallbackRequired, pack.FallbackReason, pack.Confidence = true, ContextFallbackInsufficientRelevance, "LOW"
+	case covered < len(pack.Review):
+		pack.FallbackRequired, pack.FallbackReason, pack.Confidence = false, "", "LOW"
+	default:
+		pack.FallbackRequired, pack.FallbackReason, pack.Confidence = false, "", "MEDIUM"
+	}
+	pack.SourceCoverage = "partial"
+	if covered == 0 {
+		pack.SourceCoverage = "none"
+	}
+	return pack
 }

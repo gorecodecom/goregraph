@@ -647,7 +647,7 @@ effective activation, successful execution or repository-wide absence. Use
 `--max-files 20 --budget-tokens 6000` for broad audits. Read exact bounded
 `source_omissions`; if only `source_unrepresented` remains, narrow the request
 or increase the supported budget. See [tooling audits](docs/TOOLING-AUDITS.md).
-For a broad source review, pass the project root and `--mode review` (MCP: `mode: "review"`). Separate one to eight evidence topics with semicolons. The `review` array maps each topic to one-based `source_sections` references and explains remaining gaps. Candidates are confined to the requested root and share the file and token limits. This mode does not verify runtime behavior or complete repository coverage.
+For a broad source review, pass the project root and `--mode review` (MCP: `mode: "review"`). Separate one to eight evidence topics with semicolons. The `review` array maps each topic to one-based `source_sections` references and explains remaining gaps. Candidates are confined to the requested root and share the file and token limits. This mode does not verify runtime behavior or complete repository coverage. Confidence is at most `MEDIUM`, reached only when every topic received at least one current section. `fallback_required` is `true` only when no topic received evidence or the index is stale, invalid or unsupported; `LOW` confidence with partial coverage means to use the delivered sections and verify each topic's gap.
 
 The production-workflow rules below apply when no mode is specified.
 
