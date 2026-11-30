@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -516,7 +517,20 @@ func RunWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 	return runWithProgress(ctx, root, update, fingerprint)
 }
 
+// RunContext is RunWithProgress for updates that honor cancellation. The
+// update context ends on shutdown and when the memory guard trips; an update
+// that ignores it for the shutdown grace period makes RunContext fail with
+// ErrShutdownTimeout so the process can exit.
+func RunContext(ctx context.Context, root Root, update func(context.Context, func(scan.BuildEvent)) error, options Options) error {
+	return runWatcher(ctx, root, update, fingerprint, newRunSettings(options))
+}
+
 func runWithProgress(ctx context.Context, root Root, update func(func(scan.BuildEvent)) error, snapshot func(context.Context, Root) (string, error)) error {
+	contextual := func(_ context.Context, report func(scan.BuildEvent)) error { return update(report) }
+	return runWatcher(ctx, root, contextual, snapshot, runSettings{sampleMemory: processMemory})
+}
+
+func runWatcher(ctx context.Context, root Root, update func(context.Context, func(scan.BuildEvent)) error, snapshot func(context.Context, Root) (string, error), settings runSettings) error {
 	if err := requireExistingRoot(root); err != nil {
 		return err
 	}
@@ -546,6 +560,22 @@ func runWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 	if err := publish(); err != nil {
 		return err
 	}
+	mode := "project"
+	if root.Workspace {
+		mode = "workspace"
+	}
+	limit := "disabled"
+	if settings.memoryLimit > 0 {
+		limit = fmt.Sprintf("%d", settings.memoryLimit>>20)
+	}
+	settings.log.printf("watcher started root=%q mode=%s pid=%d version=%s memory_limit_mb=%s", root.Path, mode, os.Getpid(), version.Version, limit)
+	var shutdownLogged bool
+	requestShutdown := func(cause string) {
+		if !shutdownLogged {
+			shutdownLogged = true
+			settings.log.printf("shutdown requested cause=%s", cause)
+		}
+	}
 	stopHeartbeat := make(chan struct{})
 	doneHeartbeat := make(chan struct{})
 	go func() {
@@ -571,13 +601,17 @@ func runWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 		live.Progress = nil
 		mutex.Unlock()
 		_ = publish()
+		settings.log.printf("shutdown completed")
 	}()
 
 	var retryAt time.Time
-	apply := func() bool {
+	var failing, resourceLimited bool
+	var failureLogged string
+	apply := func() (bool, error) {
 		if !ownsLock(root, token) {
-			return false
+			return false, nil
 		}
+		resourceLimited = false
 		mutex.Lock()
 		started := time.Now()
 		live.UpdateStarted = started
@@ -620,35 +654,90 @@ func runWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 				_ = publish()
 			}
 		}
-		err := update(report)
+		updateContext, cancelUpdate := context.WithCancel(ctx)
+		defer cancelUpdate()
+		completed := make(chan error, 1)
+		go func() { completed <- update(updateContext, report) }()
+		tripped := make(chan error, 1)
+		stopGuard := settings.guardMemory(tripped)
+		var err, fatal error
+		select {
+		case err = <-completed:
+		case <-ctx.Done():
+			requestShutdown("signal")
+			cancelUpdate()
+			err, fatal = awaitStopped(completed, settings.log)
+		case err = <-tripped:
+			settings.log.printf("resource limit exceeded: %s", oneLine(err.Error()))
+			cancelUpdate()
+			if _, fatal = awaitStopped(completed, settings.log); fatal != nil {
+				fatal = fmt.Errorf("%w (after %v)", fatal, err)
+			}
+		}
+		stopGuard()
+		resourceLimited = errors.Is(err, ErrResourceLimit)
+		if resourceLimited && fatal == nil {
+			debug.FreeOSMemory()
+		}
 		mutex.Lock()
 		finished := time.Now()
 		phaseDurations[phase] += finished.Sub(phaseStarted)
 		live.LastUpdate = &UpdateSummary{Started: started, Finished: finished, Duration: finished.Sub(started), Succeeded: err == nil && ctx.Err() == nil, PhaseDurations: phaseDurations}
 		live.UpdateStarted = time.Time{}
 		live.Progress = nil
+		if fatal != nil {
+			live.LastError = fatal.Error()
+			mutex.Unlock()
+			_ = publish()
+			return false, fatal
+		}
 		if ctx.Err() != nil {
 			mutex.Unlock()
 			_ = publish()
-			return false
+			return false, nil
 		}
 		if err != nil {
 			live.LastError = err.Error()
-			retryAt = time.Now().Add(retryInterval)
+			delay := retryInterval
+			if resourceLimited {
+				delay = resourceRetryInterval
+			}
+			retryAt = time.Now().Add(delay)
+			failing = true
+			if text := oneLine(err.Error()); text != failureLogged {
+				failureLogged = text
+				settings.log.printf("update failed error=%q", text)
+			}
 		} else {
 			live.LastError = ""
 			live.LastSuccess = time.Now()
 			retryAt = time.Time{}
+			if failing {
+				failing, failureLogged = false, ""
+				settings.log.printf("update recovered after failure")
+			}
 		}
 		mutex.Unlock()
 		_ = publish()
-		return err == nil
+		return err == nil, nil
 	}
+	var checkLogged string
 	checked := func() {
 		mutex.Lock()
 		live.LastCheck = time.Now()
 		live.CheckError = ""
 		mutex.Unlock()
+		checkLogged = ""
+	}
+	checkFailed := func(err error) {
+		mutex.Lock()
+		live.CheckError = err.Error()
+		mutex.Unlock()
+		_ = publish()
+		if text := oneLine(err.Error()); text != checkLogged {
+			checkLogged = text
+			settings.log.printf("file check failed error=%q", text)
+		}
 	}
 	check := func() (string, error) {
 		mutex.Lock()
@@ -663,16 +752,16 @@ func runWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 	}
 	previous, err := check()
 	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, errWatcherStopped) {
+		if cause := shutdownCause(ctx, err); cause != "" {
+			requestShutdown(cause)
 			return nil
 		}
-		mutex.Lock()
-		live.CheckError = err.Error()
-		mutex.Unlock()
-		_ = publish()
+		checkFailed(err)
 	} else {
 		checked()
-		apply()
+		if _, err := apply(); err != nil {
+			return err
+		}
 	}
 	var pending string
 	var changedAt time.Time
@@ -681,30 +770,33 @@ func runWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 	for {
 		select {
 		case <-ctx.Done():
+			requestShutdown("signal")
 			return nil
 		case <-ticker.C:
 			if !ownsLock(root, token) {
+				requestShutdown("lock changed")
 				return fmt.Errorf("watcher lock changed")
 			}
 			if stopRequested(root, token) {
+				requestShutdown("stop request")
 				return nil
 			}
 			current, err := check()
 			if err != nil {
-				if ctx.Err() != nil || errors.Is(err, errWatcherStopped) {
+				if cause := shutdownCause(ctx, err); cause != "" {
+					requestShutdown(cause)
 					return nil
 				}
-				mutex.Lock()
-				live.CheckError = err.Error()
-				mutex.Unlock()
-				_ = publish()
+				checkFailed(err)
 				continue
 			}
 			checked()
 			if current == previous {
 				pending = ""
 				if !retryAt.IsZero() && !time.Now().Before(retryAt) {
-					apply()
+					if _, err := apply(); err != nil {
+						return err
+					}
 				}
 				continue
 			}
@@ -715,11 +807,41 @@ func runWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 			if time.Since(changedAt) < quietPeriod {
 				continue
 			}
-			if apply() {
+			applied, err := apply()
+			if err != nil {
+				return err
+			}
+			if applied || resourceLimited {
 				previous = current
 			}
 			pending = ""
 		}
+	}
+}
+
+// shutdownCause names why a failed file check means the watcher must stop, or
+// returns "" for an ordinary check failure.
+func shutdownCause(ctx context.Context, err error) string {
+	switch {
+	case ctx.Err() != nil:
+		return "signal"
+	case errors.Is(err, errWatcherStopped):
+		return "stop request"
+	}
+	return ""
+}
+
+// awaitStopped waits for a cancelled update to return. It reports
+// ErrShutdownTimeout when the update ignores cancellation past the grace period.
+func awaitStopped(completed <-chan error, log *eventLog) (error, error) {
+	timer := time.NewTimer(shutdownGrace)
+	defer timer.Stop()
+	select {
+	case err := <-completed:
+		return err, nil
+	case <-timer.C:
+		log.printf("shutdown grace period of %v expired; abandoning running update", shutdownGrace)
+		return nil, fmt.Errorf("%w (%v)", ErrShutdownTimeout, shutdownGrace)
 	}
 }
 

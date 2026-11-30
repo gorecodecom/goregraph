@@ -553,6 +553,28 @@ The CLI is the same on Windows, macOS and Linux; login startup uses the
 current user's native mechanism when available. An already open static
 dashboard may need reloading.
 
+`watch run` bounds the memory of a running update. `GOREGRAPH_WATCH_MEMORY_LIMIT_MB`
+sets the limit in MiB (default 4096; `0` disables it; any other non-integer value
+fails at startup). The watcher samples Go process memory while updating, cancels the
+update when the limit is exceeded and records the measured and configured values as
+the update error. Unless `GOMEMLIMIT` is set, the same value is also applied as the
+Go runtime soft memory limit. After such a failure the watcher waits 15 minutes
+before retrying the unchanged inputs; a file change still starts an update after
+the usual quiet period.
+
+On SIGINT, SIGTERM or a stop request the watcher cancels the running update and
+waits up to 10 seconds for it to stop, then marks itself stopped and releases its
+lock. An update that ignores cancellation for that long makes `watch run` exit
+with a non-zero status.
+
+The foreground worker writes timestamped single-line events to standard error,
+which is `watch.log` for background and login-started watchers: watcher start
+(root, mode, PID, version, memory limit), update failure (once per distinct
+error) and recovery, file-check failure (only when the error changes), memory
+limit exceeded, shutdown request with its cause (signal, stop request, lock
+changed), shutdown grace timeout and shutdown completed. Successful polls are
+not logged.
+
 An active supervisor observes replacement of its executable at the same stable
 installation path, including symlink updates. It validates a stable replacement
 with `goregraph version` and read-only supervisor help, requests a graceful worker

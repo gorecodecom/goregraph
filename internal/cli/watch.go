@@ -37,6 +37,10 @@ To stop watching now, run "goregraph watch stop .". If Autostart is on,
 also run "goregraph watch autostart off ." to prevent future login startup.
 Supervised watchers adopt new binaries automatically after their current update.
 Legacy watchers need one "goregraph watch restart ." to enable supervision.
+Set GOREGRAPH_WATCH_MEMORY_LIMIT_MB (default 4096, 0 disables) to bound the
+memory of an update; an update over the limit is cancelled and retried later.
+On a stop signal the watcher waits up to 10 seconds for a running update, then
+exits non-zero if it does not stop. Events are logged to watch.log.
 
 Recognized workspace roots are selected automatically. For a workspace that
 is not recognized, use "goregraph watch start <workspace-path> --workspace".
@@ -320,13 +324,18 @@ func runWatch(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "run":
+		memoryLimit, err := watch.MemoryLimitFromEnv()
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		update := func(report func(scan.BuildEvent)) error {
-			execution := buildExecution{ctx: ctx, options: scan.DefaultBuildOptions()}
+		update := func(updateCtx context.Context, report func(scan.BuildEvent)) error {
+			execution := buildExecution{ctx: updateCtx, options: scan.DefaultBuildOptions()}
 			execution.options.Observer = report
 			if !workspace {
-				needed, err := scan.ProjectUpdateNeeded(ctx, root.Path, scan.BuildTargetAll, execution.options)
+				needed, err := scan.ProjectUpdateNeeded(updateCtx, root.Path, scan.BuildTargetAll, execution.options)
 				if err != nil {
 					return err
 				}
@@ -350,7 +359,7 @@ func runWatch(args []string, stdout, stderr io.Writer) int {
 			}
 			return nil
 		}
-		if err := watch.RunWithProgress(ctx, root, update); err != nil {
+		if err := watch.RunContext(ctx, root, update, watch.Options{Log: stderr, MemoryLimitMB: memoryLimit}); err != nil {
 			fmt.Fprintf(stderr, "error: watcher: %v\n", err)
 			return 1
 		}
