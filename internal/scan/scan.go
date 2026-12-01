@@ -247,7 +247,7 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 	var dotnetFacts ProjectSymbolFacts
 	var scriptFacts ProjectSymbolFacts
 	skipped := 0
-	report, err := walkProjectFiles(ctx, root, cfg, matcher, func(file WalkedFile) error {
+	report, err := walkProjectFiles(ctx, root, cfg, matcher, nil, func(file WalkedFile) error {
 		started := time.Now()
 		rel := file.Path
 		options.emit("extract", root, rel, "started", len(index.Files), 0, started)

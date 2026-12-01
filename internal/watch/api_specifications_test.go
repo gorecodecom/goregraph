@@ -25,7 +25,7 @@ func TestWorkspaceWatcherFingerprintTracksDocumentationContracts(t *testing.T) {
 	}
 	current := func() string {
 		t.Helper()
-		value, err := fingerprint(context.Background(), root)
+		value, err := (&fingerprinter{}).snapshot(context.Background(), root)
 		if err != nil {
 			t.Fatal(err)
 		}

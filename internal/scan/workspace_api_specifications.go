@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gorecodecom/goregraph/internal/config"
 	"github.com/gorecodecom/goregraph/internal/gitignore"
@@ -37,6 +38,20 @@ func WorkspaceAPISpecificationFingerprint(ctx context.Context, root string, proj
 }
 
 func snapshotWorkspaceAPISpecifications(ctx context.Context, root string, parse bool, projectRoots ...string) (APISpecificationIndexRecord, string, error) {
+	return snapshotWorkspaceAPISpecificationsCached(ctx, root, parse, nil, projectRoots...)
+}
+
+func specificationCandidateName(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".json", ".yml", ".yaml":
+		return true
+	}
+	return false
+}
+
+// snapshotWorkspaceAPISpecificationsCached reuses content facts only without
+// parsing, because parsing needs the body.
+func snapshotWorkspaceAPISpecificationsCached(ctx context.Context, root string, parse bool, cache *SnapshotCache, projectRoots ...string) (APISpecificationIndexRecord, string, error) {
 	index := APISpecificationIndexRecord{SchemaVersion: SchemaVersion, Enabled: true, InventoryComplete: true, Documents: []APISpecificationRecord{}}
 	if err := ctx.Err(); err != nil {
 		return index, "", err
@@ -61,12 +76,11 @@ func snapshotWorkspaceAPISpecifications(ctx context.Context, root string, parse 
 	unavailableRepositories := map[string]bool{}
 	contractRepositories := map[string]bool{}
 	var parts []string
-	report, err := WalkProjectFiles(ctx, root, cfg, func(file WalkedFile) error {
-		switch strings.ToLower(filepath.Ext(file.Path)) {
-		case ".json", ".yml", ".yaml":
-		default:
-			return nil
-		}
+	var previous, next map[string]specEntry
+	if cache != nil && !parse {
+		previous, next = cache.specs.load(root), map[string]specEntry{}
+	}
+	report, err := walkProjectFiles(ctx, root, cfg, gitignore.Matcher{}, specificationCandidateName, func(file WalkedFile) error {
 		repository := specificationRepository(root, filepath.Dir(filepath.Join(root, filepath.FromSlash(file.Path))), repositories)
 		named := strings.Contains(strings.ToLower(filepath.Base(file.Path)), "swagger") || strings.Contains(strings.ToLower(filepath.Base(file.Path)), "openapi")
 		selectionRoot := repository
@@ -96,21 +110,39 @@ func snapshotWorkspaceAPISpecifications(ctx context.Context, root string, parse 
 				return nil
 			}
 		}
-		body, err := specificationReadFile(filepath.Join(root, filepath.FromSlash(file.Path)))
-		if err != nil {
-			index.InventoryComplete = false
-			index.Issues = sortedUniqueStrings(append(index.Issues, "source_unreadable"))
-			parts = append(parts, fmt.Sprintf("%s:source_unreadable:%d", file.Path, file.Size))
-			if parse && named {
-				record := APISpecificationRecord{File: file.Path, Status: "invalid", Limitations: []string{"source_unreadable"}}
-				if repository != "" {
-					record.Repository = workspaceRel(root, repository)
+		entry, hit := previous[absolute]
+		hit = hit && entry.matches(file.Info)
+		var body []byte
+		if !hit {
+			observed := time.Now()
+			var err error
+			body, err = specificationReadFile(absolute)
+			if err != nil {
+				index.InventoryComplete = false
+				index.Issues = sortedUniqueStrings(append(index.Issues, "source_unreadable"))
+				parts = append(parts, fmt.Sprintf("%s:source_unreadable:%d", file.Path, file.Size))
+				if parse && named {
+					record := APISpecificationRecord{File: file.Path, Status: "invalid", Limitations: []string{"source_unreadable"}}
+					if repository != "" {
+						record.Repository = workspaceRel(root, repository)
+					}
+					index.Documents = append(index.Documents, record)
 				}
-				index.Documents = append(index.Documents, record)
+				return nil
 			}
-			return nil
+			entry = specEntry{fileIdentity: fileIdentity{info: file.Info, observed: observed}}
+			if !named {
+				entry.header = apiSpecificationHeader.Match(body)
+			}
+			if named || entry.header {
+				digest := sha256.Sum256(body)
+				entry.hash = hex.EncodeToString(digest[:])
+			}
 		}
-		if !named && !apiSpecificationHeader.Match(body) {
+		if next != nil && file.Info != nil {
+			next[absolute] = entry
+		}
+		if !named && !entry.header {
 			return nil
 		}
 		record := APISpecificationRecord{File: file.Path}
@@ -122,8 +154,7 @@ func snapshotWorkspaceAPISpecifications(ctx context.Context, root string, parse 
 				record = APISpecificationRecord{File: file.Path}
 			}
 		}
-		digest := sha256.Sum256(body)
-		record.SourceHash = hex.EncodeToString(digest[:])
+		record.SourceHash = entry.hash
 		if repository != "" {
 			record.Repository = workspaceRel(root, repository)
 		}
@@ -136,6 +167,9 @@ func snapshotWorkspaceAPISpecifications(ctx context.Context, root string, parse 
 		}
 		return nil
 	})
+	if next != nil {
+		cache.specs.store(root, next, err == nil)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return index, "", ctx.Err()

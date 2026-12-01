@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gorecodecom/goregraph/internal/config"
 	"github.com/gorecodecom/goregraph/internal/gitignore"
@@ -17,6 +18,9 @@ import (
 type WalkedFile struct {
 	Path string
 	Size int64
+	// Info is the file metadata the walk obtained before visiting; for followed
+	// symlinks it describes the target.
+	Info os.FileInfo
 }
 
 // FileWalkReport records selection outcomes independently of extraction.
@@ -30,10 +34,12 @@ type FileWalkReport struct {
 // WalkProjectFiles enumerates eligible files with directory-scoped ignore rules.
 // An incomplete inventory is an error, never evidence that a file was deleted.
 func WalkProjectFiles(ctx context.Context, root string, cfg config.Config, visit func(WalkedFile) error) (FileWalkReport, error) {
-	return walkProjectFiles(ctx, root, cfg, gitignore.Matcher{}, visit)
+	return walkProjectFiles(ctx, root, cfg, gitignore.Matcher{}, nil, visit)
 }
 
-func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initial gitignore.Matcher, visit func(WalkedFile) error) (FileWalkReport, error) {
+// walkProjectFiles is WalkProjectFiles with an optional name filter. Files the
+// filter rejects are neither stat'ed nor counted; directories are never filtered.
+func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initial gitignore.Matcher, include func(name string) bool, visit func(WalkedFile) error) (FileWalkReport, error) {
 	report := FileWalkReport{Skipped: map[string]int{}}
 	resolved, err := filepath.Abs(root)
 	if err != nil {
@@ -102,6 +108,9 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 					report.Skipped["symlink"]++
 					continue
 				}
+				if include != nil && !include(entry.Name()) {
+					continue
+				}
 				// Following directory links was never part of WalkDir traversal.
 				target, err := filepath.EvalSymlinks(path)
 				if err != nil {
@@ -123,7 +132,7 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 					report.Skipped["size_limit"]++
 					continue
 				}
-				if err := visit(WalkedFile{Path: rel, Size: info.Size()}); err != nil {
+				if err := visit(WalkedFile{Path: rel, Size: info.Size(), Info: info}); err != nil {
 					return err
 				}
 				continue
@@ -132,6 +141,9 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 				if err := walk(path, rel, matcher); err != nil {
 					return err
 				}
+				continue
+			}
+			if include != nil && !include(entry.Name()) {
 				continue
 			}
 			info, err := entry.Info()
@@ -146,7 +158,7 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 				report.Skipped["size_limit"]++
 				continue
 			}
-			if err := visit(WalkedFile{Path: rel, Size: info.Size()}); err != nil {
+			if err := visit(WalkedFile{Path: rel, Size: info.Size(), Info: info}); err != nil {
 				return err
 			}
 		}
@@ -172,31 +184,63 @@ func generatedScratchName(name string) bool {
 
 // SnapshotProjectFiles returns the same content inventory used by incremental updates.
 func SnapshotProjectFiles(ctx context.Context, root string, cfg config.Config) ([]FileRecord, FileWalkReport, error) {
+	return snapshotProjectFilesCached(ctx, root, cfg, nil)
+}
+
+func snapshotProjectFilesCached(ctx context.Context, root string, cfg config.Config, cache *SnapshotCache) ([]FileRecord, FileWalkReport, error) {
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return nil, FileWalkReport{Skipped: map[string]int{}}, err
+	}
+	var previous, next map[string]fileEntry
+	if cache != nil {
+		previous, next = cache.files.load(absolute), map[string]fileEntry{}
+	}
 	var records []FileRecord
 	report, err := WalkProjectFiles(ctx, root, cfg, func(file WalkedFile) error {
-		if projectBinaryAssetFile(root, file.Path) {
-			record, err := binaryAssetRecord(ctx, root, file)
+		key := filepath.Join(absolute, filepath.FromSlash(file.Path))
+		entry, hit := previous[key]
+		if !hit || !entry.matches(file.Info) {
+			observed := time.Now()
+			record, kept, err := projectFileRecord(ctx, root, file)
 			if err != nil {
 				return err
 			}
-			records = append(records, record)
-			return nil
+			entry = fileEntry{fileIdentity: fileIdentity{info: file.Info, observed: observed}, record: record, kept: kept}
 		}
-		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file.Path)))
-		if err != nil {
-			return fmt.Errorf("read %s: %w", file.Path, err)
+		if next != nil && file.Info != nil {
+			next[key] = entry
 		}
-		if int64(len(body)) != file.Size {
-			return fmt.Errorf("source changed during snapshot: %s", file.Path)
-		}
-		if !isBinary(body) || detectLanguage(file.Path) == "unity" {
-			record := fileRecord(file.Path, file.Size, body)
-			if isBinary(body) {
-				record.Kind = "binary_asset"
-			}
-			records = append(records, record)
+		if entry.kept {
+			records = append(records, entry.record)
 		}
 		return nil
 	})
+	if cache != nil {
+		cache.files.store(absolute, next, err == nil)
+	}
 	return records, report, err
+}
+
+// projectFileRecord reports false for binary files that are intentionally omitted.
+func projectFileRecord(ctx context.Context, root string, file WalkedFile) (FileRecord, bool, error) {
+	if projectBinaryAssetFile(root, file.Path) {
+		record, err := binaryAssetRecord(ctx, root, file)
+		return record, err == nil, err
+	}
+	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file.Path)))
+	if err != nil {
+		return FileRecord{}, false, fmt.Errorf("read %s: %w", file.Path, err)
+	}
+	if int64(len(body)) != file.Size {
+		return FileRecord{}, false, fmt.Errorf("source changed during snapshot: %s", file.Path)
+	}
+	if isBinary(body) && detectLanguage(file.Path) != "unity" {
+		return FileRecord{}, false, nil
+	}
+	record := fileRecord(file.Path, file.Size, body)
+	if isBinary(body) {
+		record.Kind = "binary_asset"
+	}
+	return record, true, nil
 }

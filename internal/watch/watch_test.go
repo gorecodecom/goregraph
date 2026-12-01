@@ -348,14 +348,14 @@ func TestWorkspaceFingerprintTracksProjectChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := fingerprint(context.Background(), root)
+	before, err := (&fingerprinter{}).snapshot(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(orders, "main.go"), []byte("package main\nconst value = 1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	after, err := fingerprint(context.Background(), root)
+	after, err := (&fingerprinter{}).snapshot(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestWorkspaceFingerprintTracksProjectChanges(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(users, "go.mod"), []byte("module example.test/users\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	added, err := fingerprint(context.Background(), root)
+	added, err := (&fingerprinter{}).snapshot(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}

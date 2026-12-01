@@ -553,6 +553,12 @@ The CLI is the same on Windows, macOS and Linux; login startup uses the
 current user's native mechanism when available. An already open static
 dashboard may need reloading.
 
+The watcher recognizes unchanged files by identity, size and modification time
+and does not read them again; a file modified within the last two seconds before
+it was observed is always re-read. The file check frequency adapts to the cost of
+the check, from every 3 seconds up to every 30 seconds, so checks use at most
+about a tenth of the wall time.
+
 `watch run` bounds the memory of a running update. `GOREGRAPH_WATCH_MEMORY_LIMIT_MB`
 sets the limit in MiB (default 4096; `0` disables it; any other non-integer value
 fails at startup). The watcher samples Go process memory while updating, cancels the

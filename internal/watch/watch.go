@@ -27,6 +27,12 @@ var (
 	quietPeriod       = 2 * time.Second
 	retryInterval     = 30 * time.Second
 	heartbeatInterval = 2 * time.Second
+	// A file check of duration d defers the next one by checkDutyFactor*d,
+	// bounded by pollInterval and maxCheckInterval, so checks use at most
+	// 1/(checkDutyFactor+1) of wall time. The maximum stays well below the
+	// one-minute staleness warning of watch status.
+	checkDutyFactor  = 9
+	maxCheckInterval = 30 * time.Second
 )
 
 const heartbeatLimit = 10 * time.Second
@@ -514,7 +520,7 @@ func Run(ctx context.Context, root Root, update func() error) error {
 // RunWithProgress publishes observed update progress without advancing it on
 // heartbeats or exposing a previous attempt as current work.
 func RunWithProgress(ctx context.Context, root Root, update func(func(scan.BuildEvent)) error) error {
-	return runWithProgress(ctx, root, update, fingerprint)
+	return runWithProgress(ctx, root, update, newFingerprinter().snapshot)
 }
 
 // RunContext is RunWithProgress for updates that honor cancellation. The
@@ -522,7 +528,7 @@ func RunWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 // that ignores it for the shutdown grace period makes RunContext fail with
 // ErrShutdownTimeout so the process can exit.
 func RunContext(ctx context.Context, root Root, update func(context.Context, func(scan.BuildEvent)) error, options Options) error {
-	return runWatcher(ctx, root, update, fingerprint, newRunSettings(options))
+	return runWatcher(ctx, root, update, newFingerprinter().snapshot, newRunSettings(options))
 }
 
 func runWithProgress(ctx context.Context, root Root, update func(func(scan.BuildEvent)) error, snapshot func(context.Context, Root) (string, error)) error {
@@ -750,7 +756,16 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 		mutex.Unlock()
 		return value, err
 	}
+	var nextCheck time.Time
+	pace := func(started time.Time) {
+		nextCheck = time.Time{}
+		if delay := min(max(time.Duration(checkDutyFactor)*time.Since(started), pollInterval), maxCheckInterval); delay > pollInterval {
+			nextCheck = time.Now().Add(delay)
+		}
+	}
+	checkStarted := time.Now()
 	previous, err := check()
+	pace(checkStarted)
 	if err != nil {
 		if cause := shutdownCause(ctx, err); cause != "" {
 			requestShutdown(cause)
@@ -781,7 +796,17 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 				requestShutdown("stop request")
 				return nil
 			}
+			if time.Now().Before(nextCheck) {
+				if pending == "" && !retryAt.IsZero() && !time.Now().Before(retryAt) {
+					if _, err := apply(); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			checkStarted = time.Now()
 			current, err := check()
+			pace(checkStarted)
 			if err != nil {
 				if cause := shutdownCause(ctx, err); cause != "" {
 					requestShutdown(cause)
@@ -936,7 +961,13 @@ func ownsNamedLock(root Root, token, name string) bool {
 	return err == nil && string(owner) == token
 }
 
-func fingerprint(ctx context.Context, root Root) (string, error) {
+// fingerprinter derives the change fingerprint of a root. A cache lets
+// unchanged files skip reading; a zero value re-reads everything.
+type fingerprinter struct{ cache *scan.SnapshotCache }
+
+func newFingerprinter() *fingerprinter { return &fingerprinter{cache: scan.NewSnapshotCache()} }
+
+func (f *fingerprinter) snapshot(ctx context.Context, root Root) (string, error) {
 	hash := sha256.New()
 	roots := []string{root.Path}
 	if root.Workspace {
@@ -951,7 +982,7 @@ func fingerprint(ctx context.Context, root Root) (string, error) {
 			roots = append(roots, item.AbsPath)
 		}
 		_, _ = fmt.Fprintf(hash, "projects:%v\n", roots)
-		specifications, err := scan.WorkspaceAPISpecificationFingerprint(ctx, root.Path, roots...)
+		specifications, err := f.cache.WorkspaceAPISpecificationFingerprint(ctx, root.Path, roots...)
 		if err != nil {
 			return "", err
 		}
@@ -971,7 +1002,7 @@ func fingerprint(ctx context.Context, root Root) (string, error) {
 			return "", err
 		}
 		cfg.UpdateGitignore = false
-		records, report, err := scan.SnapshotProjectFiles(ctx, path, cfg)
+		records, report, err := f.cache.ProjectFiles(ctx, path, cfg)
 		if err != nil {
 			return "", err
 		}
