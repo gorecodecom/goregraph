@@ -12,9 +12,15 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-var unityDocumentHeader = regexp.MustCompile(`(?m)^--- !u!([0-9]+) &(-?[0-9]+)(?: stripped)?[ \t]*\r?$`)
+const (
+	unityHeaderPrefix   = "--- !u!"
+	unityTagPrefix      = "%TAG"
+	unityTagReplacement = "# Unity tag directive"
+)
+
+// unityDocumentHeader matches one complete line without its line feed.
+var unityDocumentHeader = regexp.MustCompile(`^--- !u!([0-9]+) &(-?[0-9]+)(?: stripped)?[ \t]*\r?$`)
 var unityGUID = regexp.MustCompile(`^[a-fA-F0-9]{32}$`)
-var unityTagDirective = regexp.MustCompile(`(?m)^%TAG[^\r\n]*`)
 
 // unityFile is the compact result of decoding one Unity source. It keeps only
 // what asset resolution needs, so no file body or YAML tree outlives its parse.
@@ -66,13 +72,11 @@ func parseUnityFile(ctx context.Context, file FileRecord, body string) (unityFil
 			parsed.guid = strings.ToLower(meta.GUID)
 		}
 	}
-	headers := unityDocumentHeader.FindAllStringSubmatchIndex(body, -1)
+	headers := unityDocumentHeaders(body)
 	if len(headers) == 0 {
 		return parsed, nil
 	}
-	normalized := unityDocumentHeader.ReplaceAllString(body, "---")
-	normalized = unityTagDirective.ReplaceAllString(normalized, "# Unity tag directive")
-	decoder := yaml.NewDecoder(strings.NewReader(normalized))
+	decoder := yaml.NewDecoder(&unityNormalizer{body: body, headers: headers})
 	for document := 0; ; document++ {
 		if err := ctx.Err(); err != nil {
 			return parsed, err
@@ -91,7 +95,7 @@ func parseUnityFile(ctx context.Context, file FileRecord, body string) (unityFil
 		}
 		header := headers[document]
 		// A substring would keep the whole file body reachable through the record.
-		localID := strings.Clone(body[header[4]:header[5]])
+		localID := strings.Clone(body[header.idStart:header.idEnd])
 		root := node.Content[0]
 		if root.Kind != yaml.MappingNode || len(root.Content) < 2 {
 			continue
@@ -117,6 +121,109 @@ func parseUnityFile(ctx context.Context, file FileRecord, body string) (unityFil
 		parsed.objects = append(parsed.objects, compact)
 	}
 	return parsed, nil
+}
+
+// unityHeader locates one Unity document header line and its local object ID
+// as byte offsets into the file body.
+type unityHeader struct {
+	line    int
+	idStart int
+	idEnd   int
+}
+
+// unityDocumentHeaders lists the Unity document headers in file order without
+// copying the body. Only lines starting at column zero can be headers.
+func unityDocumentHeaders(body string) []unityHeader {
+	var headers []unityHeader
+	for pos := 0; pos < len(body); {
+		end := unityLineEnd(body, pos)
+		if line := body[pos:end]; strings.HasPrefix(line, unityHeaderPrefix) {
+			if match := unityDocumentHeader.FindStringSubmatchIndex(line); match != nil {
+				headers = append(headers, unityHeader{line: pos, idStart: pos + match[4], idEnd: pos + match[5]})
+			}
+		}
+		pos = end + 1
+	}
+	return headers
+}
+
+// unityLineEnd returns the offset of the line feed ending the line at pos, or
+// len(body) for an unterminated last line.
+func unityLineEnd(body string, pos int) int {
+	if i := strings.IndexByte(body[pos:], '\n'); i >= 0 {
+		return pos + i
+	}
+	return len(body)
+}
+
+// unityNormalizer streams a Unity file as plain YAML. Document header lines
+// become "---" and %TAG directive lines become comments, which the YAML
+// decoder cannot resolve for Unity's custom tag handle. It never copies the
+// body beyond the decoder's read buffer.
+type unityNormalizer struct {
+	body    string
+	headers []unityHeader
+	pos     int
+	next    int
+	pending string
+	midLine bool
+}
+
+func (n *unityNormalizer) Read(p []byte) (int, error) {
+	written := 0
+	for written < len(p) {
+		if n.pending != "" {
+			copied := copy(p[written:], n.pending)
+			n.pending = n.pending[copied:]
+			written += copied
+			continue
+		}
+		if n.pos >= len(n.body) {
+			break
+		}
+		if !n.midLine && n.replaceLine() {
+			continue
+		}
+		limit := min(len(n.body), n.pos+len(p)-written)
+		chunk := n.body[n.pos:limit]
+		if i := strings.IndexByte(chunk, '\n'); i >= 0 {
+			chunk = chunk[:i+1]
+		}
+		copied := copy(p[written:], chunk)
+		n.pos += copied
+		written += copied
+		n.midLine = n.body[n.pos-1] != '\n'
+	}
+	if written == 0 && len(p) > 0 {
+		return 0, io.EOF
+	}
+	return written, nil
+}
+
+// replaceLine queues the replacement for a header or tag directive line that
+// starts at the current position and reports whether it did.
+func (n *unityNormalizer) replaceLine() bool {
+	end := unityLineEnd(n.body, n.pos)
+	lineBreak := ""
+	if end < len(n.body) {
+		lineBreak = "\n"
+	}
+	switch {
+	case n.next < len(n.headers) && n.headers[n.next].line == n.pos:
+		n.next++
+		n.pending = "---" + lineBreak
+	case strings.HasPrefix(n.body[n.pos:], unityTagPrefix):
+		line := n.body[n.pos:end]
+		keep := ""
+		if i := strings.IndexByte(line, '\r'); i >= 0 {
+			keep = line[i:]
+		}
+		n.pending = unityTagReplacement + keep + lineBreak
+	default:
+		return false
+	}
+	n.pos = min(end+1, len(n.body))
+	return true
 }
 
 func analyzeUnityAssets(files []FileRecord, sources []unityFile, csharp ProjectSymbolFacts, codeSources ...[]csharpSource) (AssetIndexRecord, ProjectSymbolFacts) {
