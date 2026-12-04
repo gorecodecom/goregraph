@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -253,6 +254,9 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 		options.emit("extract", root, rel, "started", len(index.Files), 0, started)
 		if projectBinaryAssetFile(root, rel) {
 			record, err := binaryAssetRecord(ctx, root, file)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -260,6 +264,12 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 			return nil
 		}
 		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if errors.Is(err, fs.ErrNotExist) {
+			// A file deleted after the walk listed it is absent from the index.
+			// RunBuildWithOptions compares inventories again after analysis, so
+			// a file that returns cannot be published unnoticed.
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("read %s: %w", rel, err)
 		}

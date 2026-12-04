@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +57,9 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 	output := filepath.Clean(filepath.Join(resolved, cfg.OutputDir))
 	unity := workspaceRegularFileExists(filepath.Join(resolved, "ProjectSettings", "ProjectVersion.txt")) && workspaceRegularFileExists(filepath.Join(resolved, "Packages", "manifest.json"))
 	digest := sha256.New()
+	// The digest covers the built-in volatile file rules so a change of those
+	// rules rebuilds existing indexes once.
+	fmt.Fprintf(digest, "volatile-rules\x00%d\x00%t\x00", volatileRulesVersion, unity)
 	var walk func(string, string, gitignore.Matcher) error
 	walk = func(directory, relative string, matcher gitignore.Matcher) error {
 		if err := ctx.Err(); err != nil {
@@ -72,6 +77,12 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 			}
 		}
 		entries, err := os.ReadDir(directory)
+		if errors.Is(err, fs.ErrNotExist) && relative != "" {
+			// The directory vanished after its parent listed it. The build
+			// compares inventories again after analysis, so a directory that
+			// comes back cannot be published unnoticed.
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("enumerate %s: %w", relative, err)
 		}
@@ -87,6 +98,10 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 				if entry.IsDir() {
 					report.SkippedDirectories++
 				}
+				continue
+			}
+			if volatileFile(entry.Name(), relative, entry.IsDir(), unity) {
+				report.Skipped["volatile"]++
 				continue
 			}
 			if shouldSkipPath(rel, entry.IsDir(), cfg, gitignore.Matcher{}) {
@@ -147,6 +162,9 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 				continue
 			}
 			info, err := entry.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return fmt.Errorf("stat %s: %w", rel, err)
 			}
@@ -167,6 +185,28 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 	err = walk(resolved, "", initial)
 	report.IgnoreDigest = hex.EncodeToString(digest.Sum(nil))
 	return report, err
+}
+
+// volatileRulesVersion identifies the built-in volatile file rules in the
+// ignore digest.
+const volatileRulesVersion = 1
+
+// volatileFile reports editor scratch files and, in Unity projects, test
+// scenes that the editor creates and deletes while it runs. They are rules of
+// the walk rather than Exclude patterns because Exclude has no globs and the
+// Unity names must not apply to other projects.
+func volatileFile(name, relative string, isDir, unity bool) bool {
+	if isDir {
+		return false
+	}
+	switch {
+	case strings.HasSuffix(name, ".swp"), strings.HasSuffix(name, ".swo"), strings.HasSuffix(name, "~"),
+		strings.HasPrefix(name, ".#"), len(name) > 1 && strings.HasPrefix(name, "#") && strings.HasSuffix(name, "#"),
+		name == ".DS_Store":
+		return true
+	}
+	return unity && relative == "Assets" && strings.HasPrefix(name, "InitTestScene") &&
+		(strings.HasSuffix(name, ".unity") || strings.HasSuffix(name, ".unity.meta"))
 }
 
 func unityGeneratedDirectory(name string) bool {
@@ -203,6 +243,10 @@ func snapshotProjectFilesCached(ctx context.Context, root string, cfg config.Con
 		if !hit || !entry.matches(file.Info) {
 			observed := time.Now()
 			record, kept, err := projectFileRecord(ctx, root, file)
+			if errors.Is(err, fs.ErrNotExist) {
+				// A vanished file is absent from the inventory and not cached.
+				return nil
+			}
 			if err != nil {
 				return err
 			}
