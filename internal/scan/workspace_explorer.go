@@ -3,6 +3,7 @@ package scan
 import (
 	"embed"
 	"html"
+	"io"
 	"strings"
 
 	"github.com/gorecodecom/goregraph/internal/version"
@@ -19,10 +20,21 @@ func dashboardFile(name string) string {
 	return string(body)
 }
 
-// renderWorkspaceDashboardDocument keeps the existing offline data contract and
-// content-addressed usage shards. The extended tools also host the layout editor.
+// renderWorkspaceDashboardDocument renders the dashboard page into a string.
 func renderWorkspaceDashboardDocument(title string, payload []byte) string {
 	var b strings.Builder
+	_ = writeWorkspaceDashboardDocument(&b, title, func(w io.Writer) error {
+		_, err := w.Write(payload)
+		return err
+	})
+	return b.String()
+}
+
+// writeWorkspaceDashboardDocument keeps the existing offline data contract and
+// content-addressed usage shards. The extended tools also host the layout editor.
+// writePayload emits the JSON payload so it never has to exist as one slice.
+func writeWorkspaceDashboardDocument(out io.Writer, title string, writePayload func(io.Writer) error) error {
+	b := &stickyWriter{w: out}
 	b.WriteString("<!doctype html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" href=\"data:,\"><title>")
 	b.WriteString(html.EscapeString(title))
 	b.WriteString("</title><script>")
@@ -42,7 +54,9 @@ func renderWorkspaceDashboardDocument(title string, payload []byte) string {
 	b.WriteString("\n")
 	b.WriteString(workspaceDashboardScript)
 	b.WriteString("\n</script>\n<script>\nconst workspacePayload = ")
-	b.Write(payload)
+	if err := writePayload(b); err != nil {
+		return err
+	}
 	b.WriteString(";\n(function(){\n")
 	b.WriteString(`if(globalThis.__goregraphEditor?.editor_enabled||location.hash==='#advanced'){
       const shell=document.getElementById('workspace-extended-shell').content.cloneNode(true);
@@ -63,5 +77,30 @@ func renderWorkspaceDashboardDocument(title string, payload []byte) string {
 		b.WriteString("\n")
 	}
 	b.WriteString("})();\n</script>\n</body></html>")
-	return b.String()
+	return b.err
+}
+
+// stickyWriter remembers the first write error so long runs of writes can be
+// checked once.
+type stickyWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *stickyWriter) Write(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	n, err := s.w.Write(p)
+	s.err = err
+	return n, err
+}
+
+func (s *stickyWriter) WriteString(text string) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	n, err := io.WriteString(s.w, text)
+	s.err = err
+	return n, err
 }

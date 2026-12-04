@@ -1,10 +1,13 @@
 package scan
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"sort"
 	"strconv"
 
@@ -63,14 +66,52 @@ func buildWorkspaceDashboardArtifacts(graph WorkspaceGraphRecord, serviceMap Wor
 }
 
 func buildWorkspaceDashboardArtifactsWithResults(graph WorkspaceGraphRecord, serviceMap WorkspaceServiceMapRecord, endpointTraces WorkspaceEndpointTraceIndexRecord, apiCatalog APICatalogRecord, symbolIndex WorkspaceSymbolIndexRecord, symbolUsages WorkspaceSymbolUsageIndexRecord, tooling map[string]DashboardToolingRecord, results map[string]testresults.Record) workspaceDashboardArtifacts {
+	output := buildWorkspaceDashboardOutputWithResults(graph, serviceMap, endpointTraces, apiCatalog, symbolIndex, symbolUsages, tooling, results)
+	return workspaceDashboardArtifacts{
+		HTML:           renderWorkspaceDashboardDocument(output.Title, marshalDashboardPayload(output.Payload)),
+		Assets:         output.Assets,
+		AssetByProject: output.AssetByProject,
+	}
+}
+
+// workspaceDashboardOutput carries the dashboard page as data so it can be
+// streamed into its file instead of being rendered into one large string.
+type workspaceDashboardOutput struct {
+	Title          string
+	Payload        workspaceDashboardPayload
+	Assets         map[string][]byte
+	AssetByProject map[string]string
+}
+
+func buildWorkspaceDashboardOutputWithResults(graph WorkspaceGraphRecord, serviceMap WorkspaceServiceMapRecord, endpointTraces WorkspaceEndpointTraceIndexRecord, apiCatalog APICatalogRecord, symbolIndex WorkspaceSymbolIndexRecord, symbolUsages WorkspaceSymbolUsageIndexRecord, tooling map[string]DashboardToolingRecord, results map[string]testresults.Record) workspaceDashboardOutput {
 	assets, assetByProject := buildWorkspaceDashboardUsageAssets(symbolIndex, symbolUsages)
 	deferredUsages := symbolUsages
 	deferredUsages.Usages = nil
-	return workspaceDashboardArtifacts{
-		HTML:           renderWorkspaceDashboardHTMLWithResults(graph, serviceMap, endpointTraces, apiCatalog, symbolIndex, deferredUsages, assetByProject, tooling, results),
+	return workspaceDashboardOutput{
+		Title:          workspaceDashboardTitle(graph),
+		Payload:        newWorkspaceDashboardPayload(graph, serviceMap, endpointTraces, apiCatalog, symbolIndex, deferredUsages, assetByProject, tooling, results),
 		Assets:         assets,
 		AssetByProject: assetByProject,
 	}
+}
+
+// writeWorkspaceDashboardFile streams the dashboard page to path.
+func writeWorkspaceDashboardFile(path string, output workspaceDashboardOutput) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	buffered := bufio.NewWriterSize(file, 64<<10)
+	err = writeWorkspaceDashboardDocument(buffered, output.Title, func(w io.Writer) error {
+		return writeCompactJSON(w, output.Payload)
+	})
+	if err == nil {
+		err = buffered.Flush()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 func renderWorkspaceDashboardHTML(graph WorkspaceGraphRecord, serviceMap WorkspaceServiceMapRecord, endpointTraces WorkspaceEndpointTraceIndexRecord, apiCatalog APICatalogRecord, symbolIndex WorkspaceSymbolIndexRecord, symbolUsages WorkspaceSymbolUsageIndexRecord, codeUsageAssets map[string]string, tooling ...map[string]DashboardToolingRecord) string {
@@ -82,7 +123,20 @@ func renderWorkspaceDashboardHTML(graph WorkspaceGraphRecord, serviceMap Workspa
 }
 
 func renderWorkspaceDashboardHTMLWithResults(graph WorkspaceGraphRecord, serviceMap WorkspaceServiceMapRecord, endpointTraces WorkspaceEndpointTraceIndexRecord, apiCatalog APICatalogRecord, symbolIndex WorkspaceSymbolIndexRecord, symbolUsages WorkspaceSymbolUsageIndexRecord, codeUsageAssets map[string]string, tooling map[string]DashboardToolingRecord, results map[string]testresults.Record) string {
-	payloadValue := workspaceDashboardPayload{
+	payload := newWorkspaceDashboardPayload(graph, serviceMap, endpointTraces, apiCatalog, symbolIndex, symbolUsages, codeUsageAssets, tooling, results)
+	return renderWorkspaceDashboardDocument(workspaceDashboardTitle(graph), marshalDashboardPayload(payload))
+}
+
+func workspaceDashboardTitle(graph WorkspaceGraphRecord) string {
+	title := "GoreGraph Workspace Map"
+	if graph.Root != "" {
+		title += " - " + graph.Root
+	}
+	return title
+}
+
+func newWorkspaceDashboardPayload(graph WorkspaceGraphRecord, serviceMap WorkspaceServiceMapRecord, endpointTraces WorkspaceEndpointTraceIndexRecord, apiCatalog APICatalogRecord, symbolIndex WorkspaceSymbolIndexRecord, symbolUsages WorkspaceSymbolUsageIndexRecord, codeUsageAssets map[string]string, tooling map[string]DashboardToolingRecord, results map[string]testresults.Record) workspaceDashboardPayload {
+	payload := workspaceDashboardPayload{
 		Graph:           graph,
 		ServiceMap:      serviceMap,
 		EndpointTraces:  endpointTraces,
@@ -93,17 +147,12 @@ func renderWorkspaceDashboardHTMLWithResults(graph WorkspaceGraphRecord, service
 		SourceIndex:     buildDashboardSourceIndex(endpointTraces),
 	}
 	if len(tooling) > 0 {
-		payloadValue.Tooling = tooling
+		payload.Tooling = tooling
 	}
 	if len(results) > 0 {
-		payloadValue.Results = results
+		payload.Results = results
 	}
-	payload := marshalDashboardPayload(payloadValue)
-	title := "GoreGraph Workspace Map"
-	if graph.Root != "" {
-		title += " - " + graph.Root
-	}
-	return renderWorkspaceDashboardDocument(title, payload)
+	return payload
 }
 
 func buildWorkspaceDashboardUsageAssets(symbolIndex WorkspaceSymbolIndexRecord, symbolUsages WorkspaceSymbolUsageIndexRecord) (map[string][]byte, map[string]string) {

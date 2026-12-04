@@ -357,12 +357,20 @@ func ReconcileWorkspaceWithOptions(ctx context.Context, currentRoot string, cfg 
 	manifest.Agent.Stale = manifest.Agent.Complete && manifest.Agent.InputFingerprint != identity.fingerprint("agent")
 	manifest.Dashboard.Stale = manifest.Dashboard.Complete && manifest.Dashboard.InputFingerprint != identity.fingerprint("dashboard")
 	serviceMap.Health = HealthForProjection(manifest, "dashboard", false)
-	var dashboardArtifacts workspaceDashboardArtifacts
+	var dashboardOutput workspaceDashboardOutput
 	if target.IncludesDashboard() {
-		dashboardArtifacts = buildWorkspaceDashboardArtifactsWithResults(workspaceGraph, serviceMap, endpointTraces, apiCatalog, symbolIndex, symbolUsageIndex, workspaceDashboardTooling(indexed), workspaceDashboardResults(indexed))
-		dashboardFiles = workspaceDashboardFiles(dashboardArtifacts.Assets)
+		dashboardOutput = buildWorkspaceDashboardOutputWithResults(workspaceGraph, serviceMap, endpointTraces, apiCatalog, symbolIndex, symbolUsageIndex, workspaceDashboardTooling(indexed), workspaceDashboardResults(indexed))
+		dashboardFiles = workspaceDashboardFiles(dashboardOutput.Assets)
 		manifest.Dashboard.Files = dashboardFiles
 	}
+	// The loaded project indexes are only read to build the models above; the
+	// write phase needs just the project records.
+	projectRecords := make([]WorkspaceProjectRecord, len(indexed))
+	for i := range indexed {
+		projectRecords[i] = indexed[i].record
+	}
+	indexed = nil
+	projectContextIndexes = nil
 
 	requests := []outputstore.UpdateRequest{{
 		Root: workspaceOut,
@@ -431,7 +439,7 @@ func ReconcileWorkspaceWithOptions(ctx context.Context, currentRoot string, cfg 
 				if err := os.MkdirAll(filepath.Join(stage, "dashboard"), 0o755); err != nil {
 					return err
 				}
-				for assetPath, body := range dashboardArtifacts.Assets {
+				for assetPath, body := range dashboardOutput.Assets {
 					path := layout.Dashboard(filepath.FromSlash(assetPath))
 					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 						return err
@@ -440,8 +448,10 @@ func ReconcileWorkspaceWithOptions(ctx context.Context, currentRoot string, cfg 
 						return err
 					}
 				}
+				if err := writeWorkspaceDashboardFile(layout.Dashboard("workspace-map.html"), dashboardOutput); err != nil {
+					return err
+				}
 				for name, body := range map[string]string{
-					"workspace-map.html":   dashboardArtifacts.HTML,
 					"workspace-context.md": renderWorkspaceContextReport(context),
 					"contract-matches.md":  renderWorkspaceContractMatchesReport(matches),
 					"feature-flows.md":     renderWorkspaceFeatureFlowsReport(featureFlows),
@@ -477,8 +487,8 @@ func ReconcileWorkspaceWithOptions(ctx context.Context, currentRoot string, cfg 
 			return validateGeneratedOutput(stage, target)
 		},
 	}}
-	for _, project := range indexed {
-		output := filepath.Join(project.record.AbsPath, project.record.OutputDir)
+	for _, record := range projectRecords {
+		output := filepath.Join(record.AbsPath, record.OutputDir)
 		if err := options.requireStagedOutput(output); err != nil {
 			return nil, err
 		}
@@ -493,46 +503,46 @@ func ReconcileWorkspaceWithOptions(ctx context.Context, currentRoot string, cfg 
 				if err := publishProjectReconciliationIncomplete(projectLayout, writeProjectDashboard); err != nil {
 					return err
 				}
-				projectMatches := filterWorkspaceContractMatches(project.record.Path, matches)
+				projectMatches := filterWorkspaceContractMatches(record.Path, matches)
 				if err := writeJSON(projectLayout.Index("workspace-contract-matches.json"), projectMatches); err != nil {
 					return err
 				}
-				projectCatalog := filterWorkspaceAPICatalog(project.record.Path, apiCatalog)
+				projectCatalog := filterWorkspaceAPICatalog(record.Path, apiCatalog)
 				if err := writeJSON(projectLayout.Index("api-catalog.json"), projectCatalog); err != nil {
 					return err
 				}
 				if err := refreshProjectAPICatalogFreshness(projectLayout, registry.Generated); err != nil {
 					return err
 				}
-				projectFeatureFlows := filterWorkspaceFeatureFlows(project.record.Path, featureFlows)
+				projectFeatureFlows := filterWorkspaceFeatureFlows(record.Path, featureFlows)
 				if err := writeJSON(projectLayout.Index("workspace-feature-flows.json"), projectFeatureFlows); err != nil {
 					return err
 				}
-				projectDossiers := filterFeatureDossiers(project.record.Path, featureDossiers)
+				projectDossiers := filterFeatureDossiers(record.Path, featureDossiers)
 				if err := writeJSON(projectLayout.Index("workspace-feature-dossiers.json"), projectDossiers); err != nil {
 					return err
 				}
-				if err := writeJSON(projectLayout.Index("workspace-graph.json"), filterWorkspaceGraph(project.record.Path, workspaceGraph)); err != nil {
+				if err := writeJSON(projectLayout.Index("workspace-graph.json"), filterWorkspaceGraph(record.Path, workspaceGraph)); err != nil {
 					return err
 				}
-				if err := updateWorkspaceProjectDiagnostics(projectLayout, project.record.Path, matches, writeProjectDashboard); err != nil {
+				if err := updateWorkspaceProjectDiagnostics(projectLayout, record.Path, matches, writeProjectDashboard); err != nil {
 					return err
 				}
 				if writeProjectDashboard {
 					for name, body := range map[string]string{
-						"workspace-context.md":          renderProjectWorkspaceContextReport(context, project.record.Path),
-						"workspace-contract-matches.md": renderProjectWorkspaceMatchesReport(project.record.Path, matches),
+						"workspace-context.md":          renderProjectWorkspaceContextReport(context, record.Path),
+						"workspace-contract-matches.md": renderProjectWorkspaceMatchesReport(record.Path, matches),
 						"workspace-feature-flows.md":    renderWorkspaceFeatureFlowsReport(projectFeatureFlows),
 						"workspace-feature-dossiers.md": renderFeatureDossiersReport(projectDossiers),
 						"workspace-map.md":              renderProjectWorkspaceMapPointer(workspaceRoot),
 						"workspace-next-actions.md":     nextActions,
-						"frontend-consumers.md":         renderFrontendConsumersReport(project.record.Path, matches),
+						"frontend-consumers.md":         renderFrontendConsumersReport(record.Path, matches),
 					} {
 						if err := os.WriteFile(projectLayout.Dashboard(name), []byte(body), 0o644); err != nil {
 							return err
 						}
 					}
-					if err := updateWorkspaceEndpointConsumers(projectLayout, project.record.Path, matches); err != nil {
+					if err := updateWorkspaceEndpointConsumers(projectLayout, record.Path, matches); err != nil {
 						return err
 					}
 				}
