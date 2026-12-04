@@ -566,7 +566,30 @@ update when the limit is exceeded and records the measured and configured values
 the update error. Unless `GOMEMLIMIT` is set, the same value is also applied as the
 Go runtime soft memory limit. After such a failure the watcher waits 15 minutes
 before retrying the unchanged inputs; a file change still starts an update after
-the usual quiet period.
+the settle window described below. While an update runs the watcher lowers the Go
+garbage collection target to 50 percent unless `GOGC` is set, and it returns unused
+memory to the operating system after every update.
+
+An update starts only after the file fingerprint has stayed unchanged for a settle
+window. The window is the duration of the last update attempt, at least 2 seconds
+and at most 2 minutes (2 seconds before the first update), so a long build is not
+restarted while an editor or test run is still rewriting files. After each
+consecutive failed update, except one that exceeded the memory limit, the settle
+window doubles per failure up to four times its base, and the retry of unchanged inputs waits
+30 seconds after the first failure, then 60, 120 seconds and so on up to 15 minutes;
+the first successful update resets both. If changes keep arriving so that the
+window never elapses, an update is attempted anyway after 30 minutes of continuous
+changes. Stop requests, lock checks and signals are handled
+every 3 seconds regardless of the window. A file that disappears while the
+inventory is built is treated as absent; the build compares the inventory again
+after analysis and fails if the inputs differ.
+
+Editor scratch files (`*.swp`, `*.swo`, `*~`, `.#*`, `#*#`, `.DS_Store`) are never
+scanned or watched, in every project. In Unity projects (recognized by
+`ProjectSettings/ProjectVersion.txt` and `Packages/manifest.json`) the editor's
+transient `Assets/InitTestScene*.unity` and `Assets/InitTestScene*.unity.meta`
+files and the top-level `Library`, `Temp`, `Logs`, `obj` and `UserSettings`
+directories are ignored as well; other projects keep files with these names.
 
 On SIGINT, SIGTERM or a stop request the watcher cancels the running update and
 waits up to 10 seconds for it to stop, then marks itself stopped and releases its

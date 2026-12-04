@@ -27,6 +27,16 @@ var (
 	quietPeriod       = 2 * time.Second
 	retryInterval     = 30 * time.Second
 	heartbeatInterval = 2 * time.Second
+	// A change must stay unchanged for as long as the last update attempt
+	// took, bounded by quietPeriod and maxSettleWindow, so a build is not
+	// started again and again while files are still being rewritten.
+	maxSettleWindow = 2 * time.Minute
+	// Every consecutive failed update doubles the settle window and the retry
+	// interval up to maxBackoff.
+	maxBackoff = 15 * time.Minute
+	// maxPendingAge forces an update attempt when changes have kept arriving
+	// for this long without the settle window ever elapsing.
+	maxPendingAge = 30 * time.Minute
 	// A file check of duration d defers the next one by checkDutyFactor*d,
 	// bounded by pollInterval and maxCheckInterval, so checks use at most
 	// 1/(checkDutyFactor+1) of wall time. The maximum stays well below the
@@ -36,6 +46,42 @@ var (
 )
 
 const heartbeatLimit = 10 * time.Second
+
+// updateGCPercent is the tighter garbage collection target while an update
+// runs; it trades CPU for a lower peak heap.
+const updateGCPercent = 50
+
+// settleBackoffLimitDoublings bounds the failure factor of the settle window to
+// 4, so a new change after a long failure streak is not delayed by the full
+// retry backoff.
+const settleBackoffLimitDoublings = 2
+
+var freeOSMemory = debug.FreeOSMemory
+
+// settleWindow is how long a changed fingerprint must stay unchanged before
+// an update starts.
+func settleWindow(lastAttempt time.Duration, failures int) time.Duration {
+	base := min(max(lastAttempt, quietPeriod), maxSettleWindow)
+	return backoff(base, min(failures, settleBackoffLimitDoublings))
+}
+
+// backoff doubles base once per consecutive failure, capped at maxBackoff.
+func backoff(base time.Duration, failures int) time.Duration {
+	for ; failures > 0 && base < maxBackoff; failures-- {
+		base *= 2
+	}
+	return min(base, maxBackoff)
+}
+
+// tightenGC lowers the GC target for one update unless GOGC was set
+// explicitly, and returns the function restoring the previous target.
+func tightenGC() func() {
+	if os.Getenv("GOGC") != "" {
+		return func() {}
+	}
+	previous := debug.SetGCPercent(updateGCPercent)
+	return func() { debug.SetGCPercent(previous) }
+}
 
 // Root identifies one independently watched project or workspace.
 type Root struct {
@@ -612,12 +658,15 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 
 	var retryAt time.Time
 	var failing, resourceLimited bool
+	var failures int
+	var lastAttempt time.Duration
 	var failureLogged string
 	apply := func() (bool, error) {
 		if !ownsLock(root, token) {
 			return false, nil
 		}
 		resourceLimited = false
+		defer tightenGC()()
 		mutex.Lock()
 		started := time.Now()
 		live.UpdateStarted = started
@@ -682,11 +731,12 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 		}
 		stopGuard()
 		resourceLimited = errors.Is(err, ErrResourceLimit)
-		if resourceLimited && fatal == nil {
-			debug.FreeOSMemory()
+		finished := time.Now()
+		if fatal == nil {
+			freeOSMemory()
 		}
 		mutex.Lock()
-		finished := time.Now()
+		lastAttempt = finished.Sub(started)
 		phaseDurations[phase] += finished.Sub(phaseStarted)
 		live.LastUpdate = &UpdateSummary{Started: started, Finished: finished, Duration: finished.Sub(started), Succeeded: err == nil && ctx.Err() == nil, PhaseDurations: phaseDurations}
 		live.UpdateStarted = time.Time{}
@@ -704,9 +754,10 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 		}
 		if err != nil {
 			live.LastError = err.Error()
-			delay := retryInterval
-			if resourceLimited {
-				delay = resourceRetryInterval
+			delay := resourceRetryInterval
+			if !resourceLimited {
+				failures++
+				delay = backoff(retryInterval, failures-1)
 			}
 			retryAt = time.Now().Add(delay)
 			failing = true
@@ -718,6 +769,7 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 			live.LastError = ""
 			live.LastSuccess = time.Now()
 			retryAt = time.Time{}
+			failures = 0
 			if failing {
 				failing, failureLogged = false, ""
 				settings.log.printf("update recovered after failure")
@@ -779,7 +831,7 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 		}
 	}
 	var pending string
-	var changedAt time.Time
+	var changedAt, firstChangeAt time.Time
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
@@ -817,7 +869,7 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 			}
 			checked()
 			if current == previous {
-				pending = ""
+				pending, firstChangeAt = "", time.Time{}
 				if !retryAt.IsZero() && !time.Now().Before(retryAt) {
 					if _, err := apply(); err != nil {
 						return err
@@ -825,13 +877,20 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 				}
 				continue
 			}
+			starved := !firstChangeAt.IsZero() && time.Since(firstChangeAt) >= maxPendingAge
 			if current != pending {
 				pending, changedAt = current, time.Now()
+				if firstChangeAt.IsZero() {
+					firstChangeAt = changedAt
+				}
+				if !starved {
+					continue
+				}
+			}
+			if !starved && time.Since(changedAt) < settleWindow(lastAttempt, failures) {
 				continue
 			}
-			if time.Since(changedAt) < quietPeriod {
-				continue
-			}
+			firstChangeAt = time.Time{}
 			applied, err := apply()
 			if err != nil {
 				return err
