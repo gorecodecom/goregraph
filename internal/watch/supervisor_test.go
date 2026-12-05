@@ -252,6 +252,33 @@ func TestSupervisorAdoptsOrphanWithoutInterruptingUpdate(t *testing.T) {
 	stopTestSupervisor(t, root, done)
 }
 
+func TestExistingWorkerIsAwaitedUntilItsLockIsReleased(t *testing.T) {
+	root := restartFixture(t)
+	release, token, err := acquire(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _ := statePath(root, "runtime.json")
+	if err := writeJSON(path, runtimeState{PID: os.Getpid(), Token: token, Heartbeat: time.Now(), Stopped: true}); err != nil {
+		t.Fatal(err)
+	}
+	exited := awaitExistingWorker(root, 5*time.Millisecond)
+	select {
+	case err := <-exited:
+		t.Fatalf("a stopped worker that still holds the lock was reported as gone: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	release()
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("released lock was not noticed")
+	}
+}
+
 func TestExitedWorkerCannotReleaseAnotherOwner(t *testing.T) {
 	root := restartFixture(t)
 	release, token, err := acquire(root)

@@ -344,11 +344,24 @@ func awaitExistingWorker(root Root, interval time.Duration) <-chan error {
 		defer ticker.Stop()
 		for range ticker.C {
 			status, err := GetStatus(root)
-			if err != nil || !status.Running {
+			if err != nil || (!status.Running && runLockReleased(root)) {
 				done <- err
 				return
 			}
 		}
 	}()
 	return done
+}
+
+// runLockReleased reports whether the run lock no longer blocks a new worker:
+// it is gone, or old enough for acquireNamed to take it over. A worker marks
+// itself stopped before it releases the lock, so a successor started in
+// between would be refused.
+func runLockReleased(root Root) bool {
+	lock, err := statePath(root, "run.lock")
+	if err != nil {
+		return true
+	}
+	info, err := os.Stat(lock)
+	return err != nil || time.Since(info.ModTime()) >= heartbeatLimit
 }
