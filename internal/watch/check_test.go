@@ -59,9 +59,7 @@ func TestBlockedInitialFileCheckHonorsControlRequestsWithoutPublishing(t *testin
 			case "lease-loss":
 				lock, _ := statePath(root, "run.lock")
 				state, _ := statePath(root, "runtime.json")
-				if err := os.WriteFile(filepath.Join(lock, "owner"), []byte("new-owner"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				takeOverLock(t, lock, "new-owner")
 				if err := writeJSON(state, runtimeState{Token: "new-owner", PID: 12345, Heartbeat: time.Now()}); err != nil {
 					t.Fatal(err)
 				}

@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -545,4 +546,222 @@ func waitFor(t *testing.T, ready func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("condition was not reached")
+}
+
+// takeOverLock replaces the lock directory the way acquireNamed does for a stale lock.
+func takeOverLock(t *testing.T, lock, token string) {
+	t.Helper()
+	stale := lock + ".stale-" + fmt.Sprint(time.Now().UnixNano())
+	deadline := time.Now().Add(time.Second)
+	for {
+		err := os.Rename(lock, stale)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := removeStaleLock(stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lock, "owner"), []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ownedStateFixture(t *testing.T) (Root, string, string, string) {
+	t.Helper()
+	original := userConfigDir
+	configPath := t.TempDir()
+	userConfigDir = func() (string, error) { return configPath, nil }
+	t.Cleanup(func() { userConfigDir = original })
+	root, err := Resolve(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureStateDir(root); err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := acquire(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, _ := statePath(root, "run.lock")
+	target, _ := statePath(root, "runtime.json")
+	return root, token, lock, target
+}
+
+func lockEntries(t *testing.T, lock string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func TestPublishOwnedStateWritesPrivateFileAndLeavesNoTemp(t *testing.T) {
+	root, token, lock, target := ownedStateFixture(t)
+	if err := publishOwnedState(root, token, "run.lock", target, runtimeState{Token: token, PID: 7}); err != nil {
+		t.Fatal(err)
+	}
+	var live runtimeState
+	if err := readJSON(target, &live); err != nil || live.Token != token || live.PID != 7 {
+		t.Fatalf("state was not published: %+v %v", live, err)
+	}
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("state file mode: %v %v", info, err)
+		}
+	}
+	if names := lockEntries(t, lock); len(names) != 1 || names[0] != "owner" {
+		t.Fatalf("publish left files in the lock directory: %v", names)
+	}
+}
+
+func TestCommitOwnedStateRejectsReplacedLockDirectory(t *testing.T) {
+	root, token, lock, target := ownedStateFixture(t)
+	staged, err := stageOwnedState(root, "run.lock", runtimeState{Token: token, PID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	takeOverLock(t, lock, "new-owner")
+	if err := writeJSON(target, runtimeState{Token: "new-owner", PID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitOwnedState(root, token, "run.lock", staged, target); !errors.Is(err, errLockChanged) {
+		t.Fatalf("commit after takeover = %v", err)
+	}
+	var live runtimeState
+	if err := readJSON(target, &live); err != nil || live.Token != "new-owner" || live.PID != 2 {
+		t.Fatalf("new owner's state was overwritten: %+v %v", live, err)
+	}
+}
+
+func TestCommitOwnedStateRejectsReplacedLockDirectoryEvenWhenOwnershipCheckPasses(t *testing.T) {
+	root, token, lock, target := ownedStateFixture(t)
+	staged, err := stageOwnedState(root, "run.lock", runtimeState{Token: token, PID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	takeOverLock(t, lock, token)
+	if err := writeJSON(target, runtimeState{Token: "new-owner", PID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitOwnedState(root, token, "run.lock", staged, target); !errors.Is(err, errLockChanged) {
+		t.Fatalf("rename from a replaced lock directory = %v", err)
+	}
+	var live runtimeState
+	if err := readJSON(target, &live); err != nil || live.Token != "new-owner" {
+		t.Fatalf("target was touched: %+v %v", live, err)
+	}
+}
+
+func TestCommitOwnedStateRejectsChangedOwnerAndRemovesTemp(t *testing.T) {
+	root, token, lock, target := ownedStateFixture(t)
+	staged, err := stageOwnedState(root, "run.lock", runtimeState{Token: token, PID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lock, "owner"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitOwnedState(root, token, "run.lock", staged, target); !errors.Is(err, errLockChanged) {
+		t.Fatalf("commit with a foreign owner = %v", err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("target was written: %v", err)
+	}
+	if names := lockEntries(t, lock); len(names) != 1 || names[0] != "owner" {
+		t.Fatalf("temp file left behind: %v", names)
+	}
+}
+
+func TestLeftoverStagedStateDoesNotBlockReleaseOrReacquire(t *testing.T) {
+	root, _, lock, _ := ownedStateFixture(t)
+	if err := os.RemoveAll(lock); err != nil {
+		t.Fatal(err)
+	}
+	release, token, err := acquire(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stageOwnedState(root, "run.lock", runtimeState{Token: token}); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock survived release with a staged file: %v", err)
+	}
+	releaseAgain, again, err := acquire(root)
+	if err != nil || again == token {
+		t.Fatalf("re-acquisition failed: %v", err)
+	}
+	releaseAgain()
+}
+
+func TestWriteOwnerExclusiveNeverRewritesOwner(t *testing.T) {
+	lock := t.TempDir()
+	if err := writeOwnerExclusive(lock, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOwnerExclusive(lock, "second"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second owner write = %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(lock, "owner")); err != nil || string(body) != "first" {
+		t.Fatalf("owner was rewritten: %q %v", body, err)
+	}
+}
+
+func TestAcquireWithLiveOwnerLeavesLockUntouched(t *testing.T) {
+	root, token, lock, _ := ownedStateFixture(t)
+	if _, _, err := acquire(root); err == nil {
+		t.Fatal("second acquire succeeded")
+	}
+	if !ownsNamedLock(root, token, "run.lock") {
+		t.Fatalf("owner changed: %v", lockEntries(t, lock))
+	}
+}
+
+func TestRemoveLockDirLeavesReplacedDirectoryAlone(t *testing.T) {
+	_, _, lock, _ := ownedStateFixture(t)
+	stale := lock + ".moved"
+	if err := os.Rename(lock, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(lock, stagedStatePrefix+"inflight")
+	if err := os.WriteFile(staged, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeLockDir(lock); err == nil {
+		t.Fatal("removing an ownerless replacement should report the missing owner")
+	}
+	if _, err := os.Stat(staged); err != nil {
+		t.Fatalf("new directory's staged file was removed: %v", err)
+	}
+}
+
+func TestRemoveLockDirRemovesOwnerStagedFilesAndDirectory(t *testing.T) {
+	_, _, lock, _ := ownedStateFixture(t)
+	if err := os.WriteFile(filepath.Join(lock, stagedStatePrefix+"a"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeLockDir(lock); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock remains: %v", err)
+	}
 }

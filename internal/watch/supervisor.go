@@ -173,11 +173,15 @@ func supervise(ctx context.Context, root Root, executable string, options superv
 	publish := func() error {
 		mutex.Lock()
 		defer mutex.Unlock()
-		if !ownsNamedLock(root, token, "supervisor.lock") {
-			return fmt.Errorf("supervisor lock changed")
-		}
 		live.Heartbeat = time.Now()
-		return writeJSON(path, live)
+		err := publishOwnedState(root, token, "supervisor.lock", path, live)
+		if errors.Is(err, errLockChanged) {
+			return fmt.Errorf("supervisor %w", err)
+		}
+		if err != nil {
+			return fmt.Errorf("publish supervisor state: %w", err)
+		}
+		return nil
 	}
 	recordError := func(err error) {
 		mutex.Lock()
@@ -327,14 +331,14 @@ func releaseExitedWorker(root Root, pid int) error {
 		return nil
 	}
 	live.Stopped = true
-	if err := writeJSON(path, live); err != nil {
+	if err := publishOwnedState(root, live.Token, "run.lock", path, live); err != nil {
+		if errors.Is(err, errLockChanged) {
+			return nil
+		}
 		return err
 	}
 	lock, _ := statePath(root, "run.lock")
-	if err := os.Remove(filepath.Join(lock, "owner")); err != nil {
-		return err
-	}
-	return os.Remove(lock)
+	return removeLockDir(lock)
 }
 
 func awaitExistingWorker(root Root, interval time.Duration) <-chan error {

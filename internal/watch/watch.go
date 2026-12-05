@@ -268,28 +268,123 @@ func readJSON(path string, value any) error {
 }
 
 func writeJSON(path string, value any) error {
+	file, err := stageJSON(filepath.Dir(path), value)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file)
+	return retryStateIO(func() error { return os.Rename(file, path) })
+}
+
+// stageJSON writes value to a fresh private temp file in dir and returns its path.
+func stageJSON(dir string, value any) (string, error) {
 	body, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
-		return err
+		return "", err
 	}
 	body = append(body, '\n')
-	file, err := os.CreateTemp(filepath.Dir(path), ".watch-*")
+	file, err := os.CreateTemp(dir, stagedStatePrefix+"*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.Remove(file.Name())
 	if err := file.Chmod(0o600); err != nil {
 		file.Close()
-		return err
+		os.Remove(file.Name())
+		return "", err
 	}
 	if _, err := file.Write(body); err != nil {
 		file.Close()
-		return err
+		os.Remove(file.Name())
+		return "", err
 	}
 	if err := file.Close(); err != nil {
+		os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
+}
+
+const stagedStatePrefix = ".watch-"
+
+var errLockChanged = errors.New("lock changed")
+
+// stageOwnedState stages value inside the lock directory. A takeover replaces
+// that directory, so a staged file can never be published into a new owner's state.
+func stageOwnedState(root Root, lockName string, value any) (string, error) {
+	lock, err := statePath(root, lockName)
+	if err != nil {
+		return "", err
+	}
+	// Staging advances the lock directory's mtime on every publish attempt,
+	// which acquireNamed reads for its "watcher is starting" check.
+	staged, err := stageJSON(lock, value)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errLockChanged
+	}
+	return staged, err
+}
+
+// commitOwnedState publishes a staged file to target if token still owns the lock.
+// The rename fails when the lock directory was replaced after the ownership check.
+func commitOwnedState(root Root, token, lockName, staged, target string) error {
+	defer os.Remove(staged)
+	if !ownsNamedLock(root, token, lockName) {
+		return errLockChanged
+	}
+	err := retryStateIO(func() error { return os.Rename(staged, target) })
+	if errors.Is(err, os.ErrNotExist) {
+		return errLockChanged
+	}
+	return err
+}
+
+func publishOwnedState(root Root, token, lockName, target string, value any) error {
+	staged, err := stageOwnedState(root, lockName, value)
+	if err != nil {
 		return err
 	}
-	return retryStateIO(func() error { return os.Rename(file.Name(), path) })
+	return commitOwnedState(root, token, lockName, staged, target)
+}
+
+// removeLockDir deletes a lock directory together with the owner file and any
+// staged state a crashed publisher left behind. If the directory is replaced
+// by a takeover meanwhile, it returns nil and leaves the new directory alone.
+func removeLockDir(lock string) error {
+	before, err := os.Stat(lock)
+	if err != nil {
+		return err
+	}
+	if err := retryStateIO(func() error { return os.Remove(filepath.Join(lock, "owner")) }); err != nil {
+		return err
+	}
+	var last error
+	for attempt := 0; attempt < 5; attempt++ {
+		current, err := os.Stat(lock)
+		if err != nil || !os.SameFile(before, current) {
+			return nil
+		}
+		removeStagedState(lock)
+		if last = os.Remove(lock); last == nil {
+			return nil
+		}
+		// A publisher may stage a file between the cleanup and the removal.
+		if _, err := os.Stat(filepath.Join(lock, "owner")); !errors.Is(err, os.ErrNotExist) {
+			return last
+		}
+	}
+	return last
+}
+
+func removeStagedState(lock string) {
+	entries, err := os.ReadDir(lock)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), stagedStatePrefix) {
+			_ = os.Remove(filepath.Join(lock, entry.Name()))
+		}
+	}
 }
 
 func loadSetting(root Root) (setting, error) {
@@ -603,11 +698,15 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 	publish := func() error {
 		mutex.Lock()
 		defer mutex.Unlock()
-		if !ownsLock(root, token) {
-			return fmt.Errorf("watcher lock changed")
-		}
 		live.Heartbeat = time.Now()
-		return writeJSON(runtimePath, live)
+		err := publishOwnedState(root, token, "run.lock", runtimePath, live)
+		if errors.Is(err, errLockChanged) {
+			return fmt.Errorf("watcher %w", err)
+		}
+		if err != nil {
+			return fmt.Errorf("publish watcher state: %w", err)
+		}
+		return nil
 	}
 	if err := publish(); err != nil {
 		return err
@@ -983,7 +1082,7 @@ func acquireNamed(root Root, lockName, runtimeName string) (func(), string, erro
 		if err := os.Rename(lock, stale); err != nil {
 			return nil, "", fmt.Errorf("watcher lock changed: %w", err)
 		}
-		_ = os.RemoveAll(stale)
+		_ = removeStaleLock(stale)
 		if err := os.Mkdir(lock, 0o700); err != nil {
 			return nil, "", fmt.Errorf("watcher already starting: %w", err)
 		}
@@ -994,17 +1093,49 @@ func acquireNamed(root Root, lockName, runtimeName string) (func(), string, erro
 		return nil, "", err
 	}
 	token := hex.EncodeToString(random)
-	if err := os.WriteFile(filepath.Join(lock, "owner"), []byte(token), 0o600); err != nil {
-		_ = os.Remove(filepath.Join(lock, "owner"))
+	if err := writeOwnerExclusive(lock, token); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, "", fmt.Errorf("watcher already starting: %w", err)
+		}
 		_ = os.Remove(lock)
 		return nil, "", err
 	}
 	return func() {
 		if ownsNamedLock(root, token, lockName) {
-			_ = os.Remove(filepath.Join(lock, "owner"))
-			_ = os.Remove(lock)
+			_ = removeLockDir(lock)
 		}
 	}, token, nil
+}
+
+// removeStaleLock deletes a displaced lock directory. Its former owner can
+// still stage a file into it while it is being emptied, so the removal is
+// retried.
+func removeStaleLock(stale string) error {
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		if err = os.RemoveAll(stale); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// writeOwnerExclusive creates the owner file once. It never rewrites an existing
+// one, and removes only a file this call created.
+func writeOwnerExclusive(lock, token string) error {
+	path := filepath.Join(lock, "owner")
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.WriteString(token)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
 }
 
 func ownsLock(root Root, token string) bool {

@@ -359,9 +359,7 @@ func TestSupervisorLeaseLossDoesNotOverwriteNewOwner(t *testing.T) {
 	lock, _ := statePath(root, "supervisor.lock")
 	path, _ := statePath(root, "supervisor.json")
 	const newToken = "replacement-owner"
-	if err := os.WriteFile(filepath.Join(lock, "owner"), []byte(newToken), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	takeOverLock(t, lock, newToken)
 	if err := writeJSON(path, runtimeState{Token: newToken, PID: 99999, Heartbeat: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
