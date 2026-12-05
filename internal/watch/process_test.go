@@ -10,12 +10,37 @@ import (
 	"time"
 )
 
+// productionMaxCheckInterval is the check pacing bound before any test
+// changes it.
+var productionMaxCheckInterval = maxCheckInterval
+
+// unpacedChecks disables duty-cycle pacing of file checks. With the
+// millisecond poll intervals of these tests, pacing would defer the next check
+// by checkDutyFactor times the state-file latency of the previous one, which
+// under load exceeds the tests' time budgets. It must run after pollInterval
+// is shortened.
+func unpacedChecks(t *testing.T) {
+	t.Helper()
+	original := maxCheckInterval
+	maxCheckInterval = pollInterval
+	t.Cleanup(func() { maxCheckInterval = original })
+}
+
+// pacedChecks restores duty-cycle pacing for tests that exercise it.
+func pacedChecks(t *testing.T) {
+	t.Helper()
+	original := maxCheckInterval
+	maxCheckInterval = productionMaxCheckInterval
+	t.Cleanup(func() { maxCheckInterval = original })
+}
+
 func restartFixture(t *testing.T) Root {
 	t.Helper()
 	t.Setenv("GOREGRAPH_WATCH_HOME", t.TempDir())
 	originalPoll, originalHeartbeat := pollInterval, heartbeatInterval
 	pollInterval, heartbeatInterval = 20*time.Millisecond, 20*time.Millisecond
 	t.Cleanup(func() { pollInterval, heartbeatInterval = originalPoll, originalHeartbeat })
+	unpacedChecks(t)
 	path := t.TempDir()
 	if err := os.WriteFile(filepath.Join(path, "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)

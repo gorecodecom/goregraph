@@ -109,6 +109,7 @@ func (l *checkLog) count() int {
 func TestCheckFrequencyRespectsDutyFactor(t *testing.T) {
 	root := restartFixture(t)
 	shortTimings(t)
+	pacedChecks(t)
 	const duration = 60 * time.Millisecond
 	var checks checkLog
 	var log syncBuffer
@@ -141,6 +142,7 @@ func TestCheckFrequencyRespectsDutyFactor(t *testing.T) {
 func TestStopRequestIsHonoredWhileNoCheckIsDue(t *testing.T) {
 	root := restartFixture(t)
 	shortTimings(t)
+	pacedChecks(t)
 	var checks checkLog
 	var log syncBuffer
 	done := make(chan error, 1)
@@ -167,6 +169,7 @@ func TestStopRequestIsHonoredWhileNoCheckIsDue(t *testing.T) {
 func TestDueRetryRunsWithoutDueFileCheck(t *testing.T) {
 	root := restartFixture(t)
 	shortTimings(t)
+	pacedChecks(t)
 	var checks checkLog
 	var log syncBuffer
 	ctx, cancel := context.WithCancel(context.Background())

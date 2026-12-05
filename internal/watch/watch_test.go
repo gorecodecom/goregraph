@@ -20,6 +20,7 @@ func TestWatcherUpdatesSelectedFilesAndIgnoresGeneratedOutput(t *testing.T) {
 	t.Cleanup(func() {
 		userConfigDir, pollInterval, quietPeriod, heartbeatInterval = originalConfigDir, originalPoll, originalQuiet, originalHeartbeat
 	})
+	unpacedChecks(t)
 	rootPath := t.TempDir()
 	if err := os.WriteFile(filepath.Join(rootPath, "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -91,6 +92,7 @@ func TestWatcherRetriesFailedUpdateWithoutNewSourceChange(t *testing.T) {
 	t.Cleanup(func() {
 		userConfigDir, pollInterval, quietPeriod, retryInterval, heartbeatInterval = originalConfigDir, originalPoll, originalQuiet, originalRetry, originalHeartbeat
 	})
+	unpacedChecks(t)
 	path := t.TempDir()
 	if err := os.WriteFile(filepath.Join(path, "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -386,6 +388,7 @@ func TestWatcherRechecksChangesMadeDuringUpdate(t *testing.T) {
 	t.Cleanup(func() {
 		userConfigDir, pollInterval, quietPeriod, heartbeatInterval = originalConfigDir, originalPoll, originalQuiet, originalHeartbeat
 	})
+	unpacedChecks(t)
 	path := t.TempDir()
 	source := filepath.Join(path, "main.go")
 	if err := os.WriteFile(source, []byte("package main\n"), 0o600); err != nil {

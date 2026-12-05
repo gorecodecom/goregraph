@@ -19,6 +19,7 @@ func TestSupervisorWorkerProcess(t *testing.T) {
 		t.Skip("subprocess helper")
 	}
 	pollInterval, quietPeriod, heartbeatInterval = 20*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
+	unpacedChecks(t)
 	root, err := Resolve(os.Getenv("GOREGRAPH_SUPERVISOR_TEST_ROOT"), false)
 	if err != nil {
 		os.Exit(21)
