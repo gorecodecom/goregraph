@@ -1,0 +1,1 @@
+What does `Clip` in project Unity do with its Plane argument?

@@ -1,0 +1,1 @@
+How does `RemoveDraft` depend on `MayRemove` in service?

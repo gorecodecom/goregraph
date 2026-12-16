@@ -1,0 +1,1 @@
+Was macht `Clip` im Projekt Unity mit dem Parameter Plane?

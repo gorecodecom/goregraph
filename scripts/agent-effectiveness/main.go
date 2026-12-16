@@ -80,6 +80,7 @@ func runSummarize(args []string, stderr io.Writer) int {
 	flags.SetOutput(io.Discard)
 	attemptsPath := flags.String("attempts", "", "attempt JSONL path")
 	outputPath := flags.String("output", "", "new report path")
+	manifestPath := flags.String("manifest", "", "optional workspace precision manifest for release readiness")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *attemptsPath == "" || *outputPath == "" {
 		return commandError(stderr, "summarize requires --attempts <jsonl-path> --output <path>")
 	}
@@ -95,7 +96,19 @@ func runSummarize(args []string, stderr io.Writer) int {
 	if err != nil {
 		return commandError(stderr, "load attempts: %v", err)
 	}
-	report, err := agentbench.SummarizeEffectiveness(attempts)
+	var report agentbench.EffectivenessSummary
+	if *manifestPath == "" {
+		report, err = agentbench.SummarizeEffectiveness(attempts)
+	} else {
+		manifest, loadErr := agentbench.LoadEffectivenessManifest(*manifestPath)
+		if loadErr != nil {
+			return commandError(stderr, "load manifest: %v", loadErr)
+		}
+		if err := validateManifestFiles(*manifestPath, manifest); err != nil {
+			return commandError(stderr, "validate manifest files: %v", err)
+		}
+		report, err = agentbench.SummarizeEffectivenessForManifest(attempts, manifest)
+	}
 	if err != nil {
 		return commandError(stderr, "summarize attempts: %v", err)
 	}

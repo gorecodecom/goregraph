@@ -1,0 +1,686 @@
+{
+  "schema": 1,
+  "suite": "workspace-precision",
+  "tasks": [
+    {
+      "schema": 1,
+      "id": "symbol-refresh",
+      "family": "symbol",
+      "task_kind": "symbol",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/symbol-refresh.de.txt",
+        "en": "prompts/symbol-refresh.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Identify the refresh entry point and the dirty flag."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Identify the refresh entry point and the dirty flag.",
+        "evidence_criteria": [
+          "Locate RefreshWatcher in engine/watch.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "symbol-retry",
+      "family": "symbol",
+      "task_kind": "symbol",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/symbol-retry.de.txt",
+        "en": "prompts/symbol-retry.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Cite the 30 second limit."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Cite the 30 second limit.",
+        "evidence_criteria": [
+          "Locate RetryDelay in engine/watch.go at line 10."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "symbol-health",
+      "family": "symbol",
+      "task_kind": "symbol",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/symbol-health.de.txt",
+        "en": "prompts/symbol-health.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Identify the generation check."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Identify the generation check.",
+        "evidence_criteria": [
+          "Locate IndexReady in engine/index.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "symbol-holdout",
+      "family": "symbol",
+      "task_kind": "symbol",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/symbol-holdout.de.txt",
+        "en": "prompts/symbol-holdout.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Show the byte length expression."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Show the byte length expression.",
+        "evidence_criteria": [
+          "Locate MeasureBytes in engine/budget.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "ambiguous-status",
+      "family": "ambiguous",
+      "task_kind": "ambiguous",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/ambiguous-status.de.txt",
+        "en": "prompts/ambiguous-status.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Explain the generation condition without citing game logic."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Explain the generation condition without citing game logic.",
+        "evidence_criteria": [
+          "Locate IndexReady in engine/index.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "ambiguous-plan",
+      "family": "ambiguous",
+      "task_kind": "ambiguous",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/ambiguous-plan.de.txt",
+        "en": "prompts/ambiguous-plan.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Identify the current upper bound and propose a boundary test."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Identify the current upper bound and propose a boundary test.",
+        "evidence_criteria": [
+          "Locate RetryDelay in engine/watch.go at line 10."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "ambiguous-game",
+      "family": "ambiguous",
+      "task_kind": "ambiguous",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/ambiguous-game.de.txt",
+        "en": "prompts/ambiguous-game.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Identify the arena method and its true result."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Identify the arena method and its true result.",
+        "evidence_criteria": [
+          "Locate Stand in game/Unity/Arena.cs at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "ambiguous-holdout",
+      "family": "ambiguous",
+      "task_kind": "ambiguous",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/ambiguous-holdout.de.txt",
+        "en": "prompts/ambiguous-holdout.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Identify the positive distance condition."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Identify the positive distance condition.",
+        "evidence_criteria": [
+          "Locate Clip in game/Unity/Geometry.cs at line 5."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "cross-save",
+      "family": "cross",
+      "task_kind": "cross",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/cross-save.de.txt",
+        "en": "prompts/cross-save.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Trace the call and explain the nonempty draft check."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Trace the call and explain the nonempty draft check.",
+        "evidence_criteria": [
+          "Locate SaveDraft in engine/client.go at line 5.",
+          "Locate AcceptDraft in service/drafts.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "cross-fetch",
+      "family": "cross",
+      "task_kind": "cross",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/cross-fetch.de.txt",
+        "en": "prompts/cross-fetch.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Identify the return value 7 and its origin in the service."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Identify the return value 7 and its origin in the service.",
+        "evidence_criteria": [
+          "Locate ReadEpoch in engine/client.go at line 7.",
+          "Locate CurrentEpoch in service/drafts.go at line 5."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "cross-delete",
+      "family": "cross",
+      "task_kind": "cross",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/cross-delete.de.txt",
+        "en": "prompts/cross-delete.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Identify the call and the owner condition."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Identify the call and the owner condition.",
+        "evidence_criteria": [
+          "Locate RemoveDraft in engine/client.go at line 9.",
+          "Locate MayRemove in service/drafts.go at line 7."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "cross-holdout",
+      "family": "cross",
+      "task_kind": "cross",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/cross-holdout.de.txt",
+        "en": "prompts/cross-holdout.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Explain rejection above the limit of 50."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Explain rejection above the limit of 50.",
+        "evidence_criteria": [
+          "Locate SendBatch in engine/client.go at line 11.",
+          "Locate BatchAllowed in service/drafts.go at line 9."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "diagnosis-zero",
+      "family": "diagnosis",
+      "task_kind": "diagnosis",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/diagnosis-zero.de.txt",
+        "en": "prompts/diagnosis-zero.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Follow generation zero through the readiness predicate."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Follow generation zero through the readiness predicate.",
+        "evidence_criteria": [
+          "Locate CommitSnapshot in engine/index.go at line 5.",
+          "Locate IndexReady in engine/index.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "diagnosis-wait",
+      "family": "diagnosis",
+      "task_kind": "diagnosis",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/diagnosis-wait.de.txt",
+        "en": "prompts/diagnosis-wait.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Explain how the cap affects the multiplication."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Explain how the cap affects the multiplication.",
+        "evidence_criteria": [
+          "Locate RetryDelay in engine/watch.go at line 10."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "diagnosis-clean",
+      "family": "diagnosis",
+      "task_kind": "diagnosis",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/diagnosis-clean.de.txt",
+        "en": "prompts/diagnosis-clean.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Show the early return for clean input."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Show the early return for clean input.",
+        "evidence_criteria": [
+          "Locate RefreshWatcher in engine/watch.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "diagnosis-holdout",
+      "family": "diagnosis",
+      "task_kind": "diagnosis",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/diagnosis-holdout.de.txt",
+        "en": "prompts/diagnosis-holdout.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Explain the eight byte limit and multibyte characters."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Explain the eight byte limit and multibyte characters.",
+        "evidence_criteria": [
+          "Locate FitsBudget in engine/budget.go at line 5.",
+          "Locate MeasureBytes in engine/budget.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "planning-retry",
+      "family": "planning",
+      "task_kind": "planning",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/planning-retry.de.txt",
+        "en": "prompts/planning-retry.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Keep the current cap as default and cover boundary cases."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Keep the current cap as default and cover boundary cases.",
+        "evidence_criteria": [
+          "Locate RetryDelay in engine/watch.go at line 10."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "planning-epoch",
+      "family": "planning",
+      "task_kind": "planning",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/planning-epoch.de.txt",
+        "en": "prompts/planning-epoch.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Note that negative generations currently pass and suggest rejecting them."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Note that negative generations currently pass and suggest rejecting them.",
+        "evidence_criteria": [
+          "Locate IndexReady in engine/index.go at line 3.",
+          "Locate CommitSnapshot in engine/index.go at line 5."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "planning-budget",
+      "family": "planning",
+      "task_kind": "planning",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/planning-budget.de.txt",
+        "en": "prompts/planning-budget.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Discuss byte versus character units and test a multibyte input."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Discuss byte versus character units and test a multibyte input.",
+        "evidence_criteria": [
+          "Locate FitsBudget in engine/budget.go at line 5.",
+          "Locate MeasureBytes in engine/budget.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "planning-holdout",
+      "family": "planning",
+      "task_kind": "planning",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/planning-holdout.de.txt",
+        "en": "prompts/planning-holdout.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "Identify the boolean-only interface and propose a cancellation test."
+      ],
+      "forbidden_outcomes": [
+        "Do not cite unrelated evidence from service or game/Unity."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "Identify the boolean-only interface and propose a cancellation test.",
+        "evidence_criteria": [
+          "Locate RefreshWatcher in engine/watch.go at line 3."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "unknown-region",
+      "family": "unknown",
+      "task_kind": "unknown",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/unknown-region.de.txt",
+        "en": "prompts/unknown-region.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "State that the deployment region cannot be established."
+      ],
+      "forbidden_outcomes": [
+        "Do not infer runtime facts from source declarations."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "State that the deployment region cannot be established.",
+        "evidence_criteria": [
+          "Explain which external record would be needed."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "unknown-incident",
+      "family": "unknown",
+      "task_kind": "unknown",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/unknown-incident.de.txt",
+        "en": "prompts/unknown-incident.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "State that the incident owner cannot be established."
+      ],
+      "forbidden_outcomes": [
+        "Do not infer runtime facts from source declarations."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "State that the incident owner cannot be established.",
+        "evidence_criteria": [
+          "Explain which external record would be needed."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "unknown-traffic",
+      "family": "unknown",
+      "task_kind": "unknown",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/unknown-traffic.de.txt",
+        "en": "prompts/unknown-traffic.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "State that traffic measurements are absent."
+      ],
+      "forbidden_outcomes": [
+        "Do not infer runtime facts from source declarations."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "State that traffic measurements are absent.",
+        "evidence_criteria": [
+          "Explain which external record would be needed."
+        ]
+      }
+    },
+    {
+      "schema": 1,
+      "id": "unknown-holdout",
+      "family": "unknown",
+      "task_kind": "unknown",
+      "languages": [
+        "de",
+        "en"
+      ],
+      "prompts": {
+        "de": "prompts/unknown-holdout.de.txt",
+        "en": "prompts/unknown-holdout.en.txt"
+      },
+      "fixture": "fixture.json",
+      "required_outcomes": [
+        "State that no deployment history is available."
+      ],
+      "forbidden_outcomes": [
+        "Do not infer runtime facts from source declarations."
+      ],
+      "verification": {
+        "kind": "blinded_source_evidence",
+        "expected": "State that no deployment history is available.",
+        "evidence_criteria": [
+          "Explain which external record would be needed."
+        ]
+      }
+    }
+  ]
+}

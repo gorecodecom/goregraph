@@ -1,0 +1,1 @@
+Wo wird bei `MeasureBytes` die Länge ermittelt?

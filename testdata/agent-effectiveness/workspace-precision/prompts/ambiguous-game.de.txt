@@ -1,0 +1,1 @@
+Zeige `Stand` in game/Unity und erkläre den Rückgabewert.

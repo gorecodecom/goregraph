@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "scenario": "Synthetic watcher, publishing service and unrelated Unity game. Begin in engine.",
+  "projects": [
+    {
+      "root": "workspace/engine",
+      "language": "go",
+      "files": [
+        "workspace/engine/watch.go",
+        "workspace/engine/index.go",
+        "workspace/engine/budget.go",
+        "workspace/engine/client.go"
+      ]
+    },
+    {
+      "root": "workspace/service",
+      "language": "go",
+      "files": [
+        "workspace/service/drafts.go"
+      ]
+    },
+    {
+      "root": "workspace/game/Unity",
+      "language": "csharp",
+      "files": [
+        "workspace/game/Unity/Arena.cs",
+        "workspace/game/Unity/Geometry.cs"
+      ]
+    }
+  ],
+  "evidence_files": [
+    "workspace/engine/watch.go",
+    "workspace/engine/index.go",
+    "workspace/engine/budget.go",
+    "workspace/engine/client.go",
+    "workspace/service/drafts.go",
+    "workspace/game/Unity/Arena.cs",
+    "workspace/game/Unity/Geometry.cs"
+  ]
+}

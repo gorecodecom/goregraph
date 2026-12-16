@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -437,6 +438,45 @@ type EffectivenessSummary struct {
 	Pairs                  []TaskPairSummary  `json:"pairs"`
 	Gate                   EffectivenessGate  `json:"gate"`
 	ObservedBreakEvenTasks *float64           `json:"observed_break_even_tasks,omitempty"`
+	BranchComparison       *BranchComparison  `json:"branch_comparison,omitempty"`
+	ReleaseReadiness       *ReleaseReadiness  `json:"release_readiness,omitempty"`
+}
+
+const (
+	branchBaselineTreatment = "branch-baseline"
+	workspacePrecisionSuite = "workspace-precision"
+	minimumTailSamples      = 20
+)
+
+// BranchComparison measures the candidate against the previous branch.
+type BranchComparison struct {
+	Paired                     int      `json:"paired"`
+	MissingBaseline            int      `json:"missing_baseline"`
+	MissingCandidate           int      `json:"missing_candidate"`
+	CorrectCompletedPairs      int      `json:"correct_completed_pairs"`
+	CandidateRegressions       int      `json:"candidate_regressions"`
+	MissingPairedUsage         int      `json:"missing_paired_usage"`
+	EffectiveTokenReduction    *float64 `json:"effective_token_reduction_percent,omitempty"`
+	DurationReduction          *float64 `json:"duration_reduction_percent,omitempty"`
+	BaselineDurationP95Millis  *int64   `json:"baseline_duration_p95_milliseconds,omitempty"`
+	CandidateDurationP95Millis *int64   `json:"candidate_duration_p95_milliseconds,omitempty"`
+}
+
+// ReleaseReadiness records the coverage and outcome of the optional three-arm suite.
+type ReleaseReadiness struct {
+	Ready                 bool                 `json:"ready"`
+	RequiredRepetitions   int                  `json:"required_repetitions"`
+	ExpectedTaskLanguages int                  `json:"expected_task_languages"`
+	CompleteTriples       int                  `json:"complete_triples"`
+	Missing               []MissingRepetitions `json:"missing"`
+	Failures              []string             `json:"failures"`
+}
+
+// MissingRepetitions identifies a task language lacking complete treatment triples.
+type MissingRepetitions struct {
+	CaseID   string `json:"case_id"`
+	Language string `json:"language"`
+	Count    int    `json:"count"`
 }
 
 // TreatmentSummary reports all-attempt quality, cost, and activity totals for one treatment.
@@ -468,6 +508,7 @@ type TreatmentSummary struct {
 	SourceReads                int     `json:"source_reads"`
 	Retries                    int     `json:"retries"`
 	Corrections                int     `json:"corrections"`
+	CorrectDurationP95Millis   *int64  `json:"correct_duration_p95_milliseconds,omitempty"`
 }
 
 // TaskPairSummary reports treatment outcomes for one case, language, and repetition.
@@ -507,6 +548,10 @@ type EffectivenessGate struct {
 
 // SummarizeEffectiveness validates and aggregates external attempts deterministically.
 func SummarizeEffectiveness(attempts []EffectivenessAttempt) (EffectivenessSummary, error) {
+	return summarizeEffectiveness(attempts, false)
+}
+
+func summarizeEffectiveness(attempts []EffectivenessAttempt, compareWithBaseline bool) (EffectivenessSummary, error) {
 	if len(attempts) == 0 {
 		return EffectivenessSummary{}, fmt.Errorf("attempts must not be empty")
 	}
@@ -529,6 +574,21 @@ func SummarizeEffectiveness(attempts []EffectivenessAttempt) (EffectivenessSumma
 	}
 
 	report := EffectivenessSummary{Schema: effectivenessSchemaVersion}
+	_, hasBaseline := byTreatment[branchBaselineTreatment]
+	if compareWithBaseline || hasBaseline {
+		times := map[string][]int64{}
+		for _, attempt := range attempts {
+			if attempt.Correct {
+				times[attempt.Treatment] = append(times[attempt.Treatment], attempt.DurationMilliseconds)
+			}
+		}
+		for treatment, durations := range times {
+			if len(durations) >= minimumTailSamples {
+				value := durationP95(durations)
+				byTreatment[treatment].CorrectDurationP95Millis = &value
+			}
+		}
+	}
 	for _, summary := range byTreatment {
 		summary.CompletionRate = float64(summary.Completed) / float64(summary.Attempts)
 		summary.CorrectCompletionRate = float64(summary.CorrectCompleted) / float64(summary.Attempts)
@@ -550,9 +610,183 @@ func SummarizeEffectiveness(attempts []EffectivenessAttempt) (EffectivenessSumma
 		}
 		report.Pairs = append(report.Pairs, pair)
 	}
-	report.Gate = calculateEffectivenessGate(pairs, byTreatment)
+	gatePairs := pairs
+	if compareWithBaseline || hasBaseline {
+		report.BranchComparison = compareBranch(pairs)
+		gatePairs = make(map[string][]EffectivenessAttempt, len(pairs))
+		for key, pair := range pairs {
+			for _, attempt := range pair {
+				if attempt.Treatment != branchBaselineTreatment {
+					gatePairs[key] = append(gatePairs[key], attempt)
+				}
+			}
+		}
+	}
+	report.Gate = calculateEffectivenessGate(gatePairs, byTreatment)
 	report.ObservedBreakEvenTasks = calculateBreakEven(byTreatment)
 	return report, nil
+}
+
+// SummarizeEffectivenessForManifest adds release readiness for the opt-in workspace precision suite.
+func SummarizeEffectivenessForManifest(attempts []EffectivenessAttempt, manifest EffectivenessManifest) (EffectivenessSummary, error) {
+	if err := ValidateEffectivenessManifest(manifest); err != nil {
+		return EffectivenessSummary{}, err
+	}
+	if manifest.Suite != workspacePrecisionSuite || len(manifest.Tasks) != 24 {
+		return EffectivenessSummary{}, fmt.Errorf("release readiness requires the %s suite with 24 tasks", workspacePrecisionSuite)
+	}
+	report, err := summarizeEffectiveness(attempts, true)
+	if err != nil {
+		return EffectivenessSummary{}, err
+	}
+	readiness, err := checkReleaseReadiness(attempts, report, manifest)
+	if err != nil {
+		return EffectivenessSummary{}, err
+	}
+	report.ReleaseReadiness = &readiness
+	return report, nil
+}
+
+func compareBranch(pairs map[string][]EffectivenessAttempt) *BranchComparison {
+	report := &BranchComparison{}
+	var baselineTimes, candidateTimes, baselineTokens, candidateTokens []int64
+	for _, pair := range pairs {
+		var baseline, candidate *EffectivenessAttempt
+		for i := range pair {
+			switch pair[i].Treatment {
+			case branchBaselineTreatment:
+				baseline = &pair[i]
+			case "adaptive-v2":
+				candidate = &pair[i]
+			}
+		}
+		if baseline == nil {
+			report.MissingBaseline++
+		}
+		if candidate == nil {
+			report.MissingCandidate++
+		}
+		if baseline == nil || candidate == nil {
+			continue
+		}
+		report.Paired++
+		if !baseline.Correct {
+			continue
+		}
+		if !candidate.Correct {
+			report.CandidateRegressions++
+			continue
+		}
+		report.CorrectCompletedPairs++
+		baselineTimes = append(baselineTimes, baseline.DurationMilliseconds)
+		candidateTimes = append(candidateTimes, candidate.DurationMilliseconds)
+		if !baseline.UsageRecorded || !candidate.UsageRecorded {
+			report.MissingPairedUsage++
+			continue
+		}
+		bUsage, _ := attemptTokenUsage(*baseline)
+		cUsage, _ := attemptTokenUsage(*candidate)
+		baselineTokens = append(baselineTokens, bUsage.EffectiveTokens)
+		candidateTokens = append(candidateTokens, cUsage.EffectiveTokens)
+	}
+	if len(baselineTimes) > 0 && median(baselineTimes) > 0 {
+		value := reductionPercent(median(baselineTimes), median(candidateTimes))
+		report.DurationReduction = &value
+	}
+	if report.MissingPairedUsage == 0 && len(baselineTokens) > 0 && median(baselineTokens) > 0 {
+		value := reductionPercent(median(baselineTokens), median(candidateTokens))
+		report.EffectiveTokenReduction = &value
+	}
+	if len(baselineTimes) >= minimumTailSamples {
+		baselineP95, candidateP95 := durationP95(baselineTimes), durationP95(candidateTimes)
+		report.BaselineDurationP95Millis, report.CandidateDurationP95Millis = &baselineP95, &candidateP95
+	}
+	return report
+}
+
+func durationP95(values []int64) int64 {
+	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	return values[len(values)-len(values)/20-1]
+}
+
+func checkReleaseReadiness(attempts []EffectivenessAttempt, report EffectivenessSummary, manifest EffectivenessManifest) (ReleaseReadiness, error) {
+	type taskLanguage struct{ task, language string }
+	type trial struct {
+		taskLanguage
+		repetition int
+	}
+	result := ReleaseReadiness{
+		RequiredRepetitions: 3,
+		Missing:             []MissingRepetitions{},
+		Failures:            []string{},
+	}
+	coverage := make(map[taskLanguage]int, len(manifest.Tasks)*2)
+	for _, task := range manifest.Tasks {
+		if len(task.Languages) != 2 || !slices.Contains(task.Languages, "de") || !slices.Contains(task.Languages, "en") {
+			return ReleaseReadiness{}, fmt.Errorf("workspace precision task %q must have de and en prompts", task.ID)
+		}
+		coverage[taskLanguage{task.ID, "de"}] = 0
+		coverage[taskLanguage{task.ID, "en"}] = 0
+	}
+	result.ExpectedTaskLanguages = len(coverage)
+	trials := map[trial]int{}
+	commits, snapshots := map[string]string{}, map[string]string{}
+	missingUsage := 0
+	for _, attempt := range attempts {
+		key := taskLanguage{attempt.CaseID, attempt.Language}
+		if _, ok := coverage[key]; !ok {
+			return ReleaseReadiness{}, fmt.Errorf("unexpected task or language: %q %q", attempt.CaseID, attempt.Language)
+		}
+		switch attempt.Treatment {
+		case "ordinary", branchBaselineTreatment, "adaptive-v2":
+		default:
+			return ReleaseReadiness{}, fmt.Errorf("unexpected workspace precision treatment: %q", attempt.Treatment)
+		}
+		if previous := commits[attempt.Treatment]; previous != "" && previous != attempt.CandidateCommit {
+			return ReleaseReadiness{}, fmt.Errorf("inconsistent commits for %q", attempt.Treatment)
+		}
+		commits[attempt.Treatment] = attempt.CandidateCommit
+		if previous := snapshots[attempt.CaseID]; previous != "" && previous != attempt.SnapshotID {
+			return ReleaseReadiness{}, fmt.Errorf("different snapshots for task %q", attempt.CaseID)
+		}
+		snapshots[attempt.CaseID] = attempt.SnapshotID
+		trials[trial{key, attempt.Repetition}]++
+		if !attempt.UsageRecorded {
+			missingUsage++
+		}
+	}
+	for trial, count := range trials {
+		if count == 3 {
+			coverage[trial.taskLanguage]++
+			result.CompleteTriples++
+		}
+	}
+	for _, task := range manifest.Tasks {
+		for _, language := range []string{"de", "en"} {
+			complete := coverage[taskLanguage{task.ID, language}]
+			if complete < result.RequiredRepetitions {
+				result.Missing = append(result.Missing, MissingRepetitions{task.ID, language, result.RequiredRepetitions - complete})
+			}
+		}
+	}
+	if len(result.Missing) > 0 || result.CompleteTriples != len(trials) {
+		result.Failures = append(result.Failures, "every task and language requires at least three complete treatment triples")
+	}
+	if missingUsage > 0 {
+		result.Failures = append(result.Failures, fmt.Sprintf("%d attempts lack recorded usage", missingUsage))
+	}
+	if !report.Gate.Passed {
+		result.Failures = append(result.Failures, "ordinary versus adaptive-v2 gate did not pass")
+	}
+	if report.BranchComparison == nil || report.BranchComparison.CorrectCompletedPairs == 0 ||
+		report.BranchComparison.CandidateRegressions != 0 {
+		result.Failures = append(result.Failures, "branch comparison lacks correct pairs or has candidate regressions")
+	}
+	if baseline := commits[branchBaselineTreatment]; baseline != "" && baseline == commits["adaptive-v2"] {
+		result.Failures = append(result.Failures, "branch baseline and candidate must identify distinct commits")
+	}
+	result.Ready = len(result.Failures) == 0
+	return result, nil
 }
 
 func addAttempt(summary *TreatmentSummary, attempt EffectivenessAttempt) error {

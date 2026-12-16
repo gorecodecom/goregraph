@@ -1,0 +1,1 @@
+Was liefert `ReadEpoch` bei einem Aufruf von `CurrentEpoch` aus service zurück?

@@ -1,0 +1,1 @@
+Which function reports index readiness? Show `IndexReady`.
