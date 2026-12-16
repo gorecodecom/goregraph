@@ -315,8 +315,9 @@ func stageOwnedState(root Root, lockName string, value any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Staging advances the lock directory's mtime on every publish attempt,
-	// which acquireNamed reads for its "watcher is starting" check.
+	// Staging advances the lock directory's mtime on every publish attempt, which
+	// keeps a live owner protected by the mtime rule in acquireNamed. A guarded
+	// owner's death is recognized through the guard record, not through the mtime.
 	staged, err := stageJSON(lock, value)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", errLockChanged
@@ -347,7 +348,8 @@ func publishOwnedState(root Root, token, lockName, target string, value any) err
 }
 
 // removeLockDir deletes a lock directory together with the owner file and any
-// staged state a crashed publisher left behind. If the directory is replaced
+// staged state a crashed publisher left behind. Callers that hold the guard
+// keep it until this returns. If the directory is replaced
 // by a takeover meanwhile, it returns nil and leaves the new directory alone.
 func removeLockDir(lock string) error {
 	before, err := os.Stat(lock)
@@ -1051,7 +1053,68 @@ func acquire(root Root) (func(), string, error) {
 	return acquireNamed(root, "run.lock", "runtime.json")
 }
 
+// takeGuard locks the guard file of lockName in the state directory. It returns
+// errGuardHeld while another process owns the guard, and a nil guard when the
+// filesystem cannot lock files.
+func takeGuard(root Root, lockName string) (*lockGuard, error) {
+	path, err := statePath(root, lockName+".guard")
+	if err != nil {
+		return nil, err
+	}
+	return acquireGuard(path)
+}
+
+// guardWait bounds how long a contender waits for a guard held by someone else
+// before it may displace a stale lock without it. A takeover by the holder takes
+// milliseconds, so only a holder that is alive but silent outlasts it.
+var guardWait = 2 * time.Second
+
+// errGuardBusy tells acquireNamed to retry for the guard instead of displacing
+// a stale lock while a guard holder may be taking it over.
+var errGuardBusy = errors.New("lock guard busy")
+
+// acquireNamed claims lockName for a new owner. The lock directory protocol is
+// what older versions rely on and stays authoritative: an owner file inside the
+// directory, heartbeats in runtimeName, and takeover of a directory that is not
+// runtimeAlive and whose mtime is older than heartbeatLimit.
+//
+// The guard only adds to it. Contenders that hold the guard are serialized, and
+// a guarded owner leaves a record in the guard file, so a holder that finds its
+// own lock directory abandoned (see lockAbandoned) takes over at once. A
+// contender that finds the guard held answers a live or fresh lock immediately.
+// Only when the legacy rules would let it displace the lock does it wait up to
+// guardWait for the guard, so it cannot race the holder's takeover, and then
+// re-evaluates while holding it. A holder that stays silent past guardWait does
+// not make the lock undisplaceable: the contender then follows the directory
+// rules alone and writes no record, as it does on a filesystem without file locks.
 func acquireNamed(root Root, lockName, runtimeName string) (func(), string, error) {
+	deadline := time.Now().Add(guardWait)
+	for pause := time.Millisecond; ; pause = min(2*pause, 20*time.Millisecond) {
+		guard, err := takeGuard(root, lockName)
+		contended := errors.Is(err, errGuardHeld)
+		if contended {
+			guard, err = nil, nil
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		release, token, err := claimLock(root, lockName, runtimeName, guard, contended && time.Now().Before(deadline))
+		if !errors.Is(err, errGuardBusy) {
+			return release, token, err
+		}
+		time.Sleep(pause)
+	}
+}
+
+// claimLock runs one acquisition attempt. It takes ownership of guard, which may
+// be nil. With wait set it returns errGuardBusy instead of displacing a stale lock.
+func claimLock(root Root, lockName, runtimeName string, guard *lockGuard, wait bool) (func(), string, error) {
+	acquired := false
+	defer func() {
+		if !acquired {
+			guard.release()
+		}
+	}()
 	lock, err := statePath(root, lockName)
 	if err != nil {
 		return nil, "", err
@@ -1060,23 +1123,28 @@ func acquireNamed(root Root, lockName, runtimeName string) (func(), string, erro
 		if !errors.Is(err, os.ErrExist) {
 			return nil, "", err
 		}
-		path, pathErr := statePath(root, runtimeName)
-		if pathErr != nil {
-			return nil, "", pathErr
-		}
-		var live runtimeState
-		if err := readJSON(path, &live); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, "", err
-		}
-		if runtimeAlive(root, live, lockName) {
-			return nil, "", fmt.Errorf("watcher already running for %s", root.Path)
-		}
-		info, statErr := os.Stat(lock)
-		if statErr != nil {
-			return nil, "", statErr
-		}
-		if time.Since(info.ModTime()) < heartbeatLimit {
-			return nil, "", fmt.Errorf("watcher is starting for %s", root.Path)
+		if !lockAbandoned(guard, lock) {
+			path, pathErr := statePath(root, runtimeName)
+			if pathErr != nil {
+				return nil, "", pathErr
+			}
+			var live runtimeState
+			if err := readJSON(path, &live); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, "", err
+			}
+			if runtimeAlive(root, live, lockName) {
+				return nil, "", fmt.Errorf("watcher already running for %s", root.Path)
+			}
+			info, statErr := os.Stat(lock)
+			if statErr != nil {
+				return nil, "", statErr
+			}
+			if time.Since(info.ModTime()) < heartbeatLimit {
+				return nil, "", fmt.Errorf("watcher is starting for %s", root.Path)
+			}
+			if wait {
+				return nil, "", errGuardBusy
+			}
 		}
 		stale := lock + ".stale-" + fmt.Sprint(time.Now().UnixNano())
 		if err := os.Rename(lock, stale); err != nil {
@@ -1100,24 +1168,85 @@ func acquireNamed(root Root, lockName, runtimeName string) (func(), string, erro
 		_ = os.Remove(lock)
 		return nil, "", err
 	}
+	if err := guard.record(token); err != nil {
+		_ = removeLockDir(lock)
+		return nil, "", err
+	}
+	removeStaleLocks(lock)
+	acquired = true
 	return func() {
-		if ownsNamedLock(root, token, lockName) {
-			_ = removeLockDir(lock)
+		defer guard.release()
+		if ownsNamedLock(root, token, lockName) && removeLockDir(lock) != nil {
+			// The directory is still there. Keeping the record lets the next
+			// guard holder take it over at once.
+			return
 		}
+		guard.clear()
 	}, token, nil
+}
+
+// lockAbandoned reports whether the lock directory belongs to a guarded owner
+// that no longer holds the guard. It requires that the caller holds the guard,
+// so the recorded owner has released or lost the OS lock, and that the record
+// names the directory's current owner on this host. A guard on a state
+// directory shared between hosts is host-local, so a record from another host
+// proves nothing. Every other case falls back to the heartbeat rules.
+func lockAbandoned(guard *lockGuard, lock string) bool {
+	if guard == nil {
+		return false
+	}
+	owner, err := os.ReadFile(filepath.Join(lock, "owner"))
+	if err != nil || len(owner) == 0 {
+		return false
+	}
+	recorded, ok := guard.recorded()
+	if !ok || recorded.Token != string(owner) || recorded.Host == "" {
+		return false
+	}
+	host, err := os.Hostname()
+	return err == nil && host == recorded.Host
+}
+
+// lockAbandonedNow probes lockName's guard without waiting and reports whether
+// the lock directory is abandoned. A held or unsupported guard answers false.
+func lockAbandonedNow(root Root, lockName string) bool {
+	lock, err := statePath(root, lockName)
+	if err != nil {
+		return false
+	}
+	guard, err := takeGuard(root, lockName)
+	if err != nil || guard == nil {
+		return false
+	}
+	defer guard.release()
+	return lockAbandoned(guard, lock)
 }
 
 // removeStaleLock deletes a displaced lock directory. Its former owner can
 // still stage a file into it while it is being emptied, so the removal is
-// retried.
+// retried, and transient sharing violations back off through retryStateIO.
 func removeStaleLock(stale string) error {
 	var err error
 	for attempt := 0; attempt < 5; attempt++ {
-		if err = os.RemoveAll(stale); err == nil {
+		if err = retryStateIO(func() error { return os.RemoveAll(stale) }); err == nil {
 			return nil
 		}
 	}
 	return err
+}
+
+// removeStaleLocks best-effort deletes displaced directories that an earlier
+// takeover could not remove.
+func removeStaleLocks(lock string) {
+	entries, err := os.ReadDir(filepath.Dir(lock))
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), filepath.Base(lock)+".stale-") {
+			_ = removeStaleLock(filepath.Join(filepath.Dir(lock), entry.Name()))
+		}
+	}
 }
 
 // writeOwnerExclusive creates the owner file once. It never rewrites an existing

@@ -42,6 +42,15 @@ jobs:
         if: runner.os != 'Windows'
         run: go test ./... -timeout 20m
 
+      # The watcher's lock protocol fails only in rare interleavings, so it also
+      # runs under the race detector and several times in a row.
+      - name: Race test (watcher)
+        if: runner.os == 'Linux'
+        run: go test -race ./internal/watch -count=1 -timeout 10m
+
+      - name: Repeat watcher tests
+        run: go test ./internal/watch -count=5 -timeout 15m
+
       - name: Test (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

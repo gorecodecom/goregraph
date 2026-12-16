@@ -575,6 +575,12 @@ func takeOverLock(t *testing.T, lock, token string) {
 }
 
 func ownedStateFixture(t *testing.T) (Root, string, string, string) {
+	root, release, token, lock, target := releasableStateFixture(t)
+	t.Cleanup(release)
+	return root, token, lock, target
+}
+
+func releasableStateFixture(t *testing.T) (Root, func(), string, string, string) {
 	t.Helper()
 	original := userConfigDir
 	configPath := t.TempDir()
@@ -587,13 +593,13 @@ func ownedStateFixture(t *testing.T) (Root, string, string, string) {
 	if err := ensureStateDir(root); err != nil {
 		t.Fatal(err)
 	}
-	_, token, err := acquire(root)
+	release, token, err := acquire(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lock, _ := statePath(root, "run.lock")
 	target, _ := statePath(root, "runtime.json")
-	return root, token, lock, target
+	return root, release, token, lock, target
 }
 
 func lockEntries(t *testing.T, lock string) []string {
@@ -687,10 +693,12 @@ func TestCommitOwnedStateRejectsChangedOwnerAndRemovesTemp(t *testing.T) {
 }
 
 func TestLeftoverStagedStateDoesNotBlockReleaseOrReacquire(t *testing.T) {
-	root, _, lock, _ := ownedStateFixture(t)
+	root, releaseFirst, _, lock, _ := releasableStateFixture(t)
 	if err := os.RemoveAll(lock); err != nil {
 		t.Fatal(err)
 	}
+	// The fixture owner stands in for a crashed process, so its guard must be free.
+	releaseFirst()
 	release, token, err := acquire(root)
 	if err != nil {
 		t.Fatal(err)
