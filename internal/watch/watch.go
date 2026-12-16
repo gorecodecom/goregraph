@@ -45,6 +45,9 @@ var (
 	maxCheckInterval = 30 * time.Second
 )
 
+// Keep this below the file-check staleness threshold, including ticker jitter.
+const maxIdleCheckInterval = 45 * time.Second
+
 const heartbeatLimit = 10 * time.Second
 
 // updateGCPercent is the tighter garbage collection target while an update
@@ -915,6 +918,16 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 		return value, err
 	}
 	var nextCheck time.Time
+	var changes <-chan struct{}
+	if root.Workspace {
+		var stop func()
+		changes, stop = watchFileEvents(root.Path)
+		if stop != nil {
+			defer stop()
+		}
+	}
+	var nextIdleCheck time.Time
+	idleInterval := pollInterval
 	pace := func(started time.Time) {
 		nextCheck = time.Time{}
 		if delay := min(max(time.Duration(checkDutyFactor)*time.Since(started), pollInterval), maxCheckInterval); delay > pollInterval {
@@ -962,10 +975,16 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 				}
 				continue
 			}
-			checkStarted = time.Now()
+			now := time.Now()
+			if pending == "" && retryAt.IsZero() && !checkDue(now, nextIdleCheck, changes) {
+				continue
+			}
+			checkStarted = now
 			current, err := check()
 			pace(checkStarted)
 			if err != nil {
+				nextIdleCheck = time.Time{}
+				idleInterval = pollInterval
 				if cause := shutdownCause(ctx, err); cause != "" {
 					requestShutdown(cause)
 					return nil
@@ -975,6 +994,13 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 			}
 			checked()
 			if current == previous {
+				if root.Workspace {
+					idleInterval = min(2*idleInterval, maxIdleCheckInterval)
+					if changes != nil {
+						idleInterval = maxIdleCheckInterval
+					}
+					nextIdleCheck = time.Now().Add(idleInterval)
+				}
 				pending, firstChangeAt = "", time.Time{}
 				if !retryAt.IsZero() && !time.Now().Before(retryAt) {
 					if _, err := apply(); err != nil {
@@ -983,6 +1009,8 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 				}
 				continue
 			}
+			nextIdleCheck = time.Time{}
+			idleInterval = pollInterval
 			starved := !firstChangeAt.IsZero() && time.Since(firstChangeAt) >= maxPendingAge
 			if current != pending {
 				pending, changedAt = current, time.Now()
@@ -1006,6 +1034,17 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 			}
 			pending = ""
 		}
+	}
+}
+
+// checkDue consumes a native change notification or requests a periodic check
+// once its deadline expires. A nil channel leaves bounded polling in place.
+func checkDue(now, deadline time.Time, changes <-chan struct{}) bool {
+	select {
+	case <-changes:
+		return true
+	default:
+		return !now.Before(deadline)
 	}
 }
 
