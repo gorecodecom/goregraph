@@ -96,7 +96,7 @@ func handle(req request, options Options) response {
 func tools(options Options) []map[string]any {
 	contextTool := taskContextTool()
 	if options.ProtocolVersion == agentguide.AdaptiveV2 {
-		contextTool["description"] = adaptiveTaskContextInstruction
+		contextTool["description"] = adaptiveTaskContextInstruction + "\n\nThe default token allowance is reduced for short, focused location and diagnosis questions. Explicit budgets take precedence."
 	}
 	contextTool["description"] = contextTool["description"].(string) + "\n\n" + taskContextParameterInstruction() + "\n\n" + taskContextRuntimeInstruction
 	listed := []map[string]any{contextTool}

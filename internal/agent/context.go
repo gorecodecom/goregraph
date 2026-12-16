@@ -931,9 +931,6 @@ func normalizeContextRequest(request ContextRequest) (ContextRequest, error) {
 	if request.Query == "" {
 		return ContextRequest{}, fmt.Errorf("context query is required")
 	}
-	if request.BudgetTokens == 0 {
-		request.BudgetTokens = DefaultContextBudgetTokens
-	}
 	if request.MaxFiles == 0 {
 		request.MaxFiles = DefaultContextMaxFiles
 	}
@@ -942,6 +939,9 @@ func normalizeContextRequest(request ContextRequest) (ContextRequest, error) {
 	}
 	if _, err := agentguide.Instruction(request.ProtocolVersion); err != nil {
 		return ContextRequest{}, fmt.Errorf("context protocol must be %q or %q", StrictV1, AdaptiveV2)
+	}
+	if request.BudgetTokens == 0 {
+		request.BudgetTokens = defaultBudgetForContext(request)
 	}
 	if request.BudgetTokens < MinContextBudgetTokens || request.BudgetTokens > MaxContextBudgetTokens {
 		return ContextRequest{}, fmt.Errorf(
@@ -958,6 +958,32 @@ func normalizeContextRequest(request ContextRequest) (ContextRequest, error) {
 		)
 	}
 	return request, nil
+}
+
+func defaultBudgetForContext(request ContextRequest) int {
+	if request.ProtocolVersion != AdaptiveV2 || request.Mode != "" || request.PreviousContextID != "" {
+		return DefaultContextBudgetTokens
+	}
+	// Reserve smaller budgets for a single anchored question. Planning and
+	// unanchored queries retain the normal allowance for related evidence.
+	words := strings.Fields(strings.ToLower(request.Query))
+	if len(words) < 2 || len(words) > 12 || len(contextQueryAnchors(request.Query)) != 1 {
+		return DefaultContextBudgetTokens
+	}
+	for _, word := range words {
+		switch strings.Trim(word, ",;?!") {
+		case "and", "or", "und", "oder":
+			return DefaultContextBudgetTokens
+		}
+	}
+	switch words[0] {
+	case "where", "wo":
+		return 800
+	case "why", "warum", "wieso", "weshalb":
+		return 1600
+	default:
+		return DefaultContextBudgetTokens
+	}
 }
 
 func EstimateContextTokens(value any) (int, error) {

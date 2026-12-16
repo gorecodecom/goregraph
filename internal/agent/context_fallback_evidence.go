@@ -36,7 +36,25 @@ func attachAdaptiveCandidateEvidence(pack ContextPack, loaded loadedContextIndex
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
 	})
 	aliases := contextProjectAliases(loaded.Index.Facts, loaded.Index.Coverage)
+	explicitPaths := contextExplicitProjectPaths(request.Query, aliases)
+	normalizedQuery := " " + normalizeContextTerm(request.Query) + " "
+	for project, names := range aliases {
+		allowed := names[:0]
+		for _, name := range names {
+			if contextAdaptiveProjectAliasAllowed(name, normalizedQuery) {
+				allowed = append(allowed, name)
+			}
+		}
+		if len(allowed) == 0 {
+			delete(aliases, project)
+		} else {
+			aliases[project] = allowed
+		}
+	}
 	explicitProjects := contextExplicitProjects(request.Query, aliases)
+	for project := range explicitPaths {
+		explicitProjects[project] = true
+	}
 	requestRoot := ""
 	scopeRoot := loaded.ScopeRoot
 	if lowRelevance {
