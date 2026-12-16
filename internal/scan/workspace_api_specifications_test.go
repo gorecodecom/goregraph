@@ -12,6 +12,25 @@ import (
 	"github.com/gorecodecom/goregraph/internal/config"
 )
 
+func TestWorkspaceSpecificationsIgnoreNestedUnityCachesAndWorkspaceExcludes(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".goregraph-workspace.yml", "exclude:\n  - game/Art/_work/\n")
+	writeFile(t, root, "game/Unity/ProjectSettings/ProjectVersion.txt", "m_EditorVersion: 6000.0.0f1")
+	writeFile(t, root, "game/Unity/Packages/manifest.json", "{}")
+	for _, path := range []string{"game/Unity/Library", "game/Unity/Temp", "game/Art/_work", "game/Unity/Assets", "other/Library"} {
+		writeFile(t, root, path+"/swagger.yaml", swaggerSpecificationFixture)
+	}
+	index, fingerprint, err := snapshotWorkspaceAPISpecifications(context.Background(), root, true)
+	if err != nil || len(index.Documents) != 2 || index.Documents[0].File != "game/Unity/Assets/swagger.yaml" || index.Documents[1].File != "other/Library/swagger.yaml" {
+		t.Fatalf("unexpected contracts: %+v (%v)", index.Documents, err)
+	}
+	writeFile(t, root, "game/Unity/Library/swagger.yaml", "changed")
+	after, err := WorkspaceAPISpecificationFingerprint(context.Background(), root)
+	if err != nil || after != fingerprint {
+		t.Fatalf("cache affected fingerprint: %q, want %q (%v)", after, fingerprint, err)
+	}
+}
+
 func TestWorkspaceAPISpecificationsFindDocumentationRepositoriesWithoutChangingProjects(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "services/orders/go.mod", "module orders\n")
