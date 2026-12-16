@@ -21,6 +21,9 @@ func contextUniqueLanguageAnchors(facts []scan.AgentContextFactRecord, anchors [
 			}
 		}
 	}
+	if len(requested) == 0 {
+		return nil
+	}
 	matches := map[string][]string{}
 	for _, fact := range facts {
 		ext := strings.ToLower(filepath.Ext(fact.File))

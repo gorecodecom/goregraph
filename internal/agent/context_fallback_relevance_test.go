@@ -175,3 +175,59 @@ func TestAdaptiveFallbackRanksLaterSentenceBeforeReadBudget(t *testing.T) {
 		t.Fatalf("later task terms lost behind unrelated read candidates: %+v", pack.SourceSections)
 	}
 }
+
+func TestAdaptiveFallbackOnlyReturnsTestdataWhenRequested(t *testing.T) {
+	root := t.TempDir()
+	const path = "testdata/endpoint/generated/ArchiveClientGenerated.java"
+	writeSourceFile(t, root, path, "class ArchiveClientGenerated { void export() {} }\n")
+	index := scan.AgentContextIndexRecord{
+		SchemaVersion: scan.SchemaVersion,
+		Facts: []scan.AgentContextFactRecord{{
+			ID: "fixture", Kind: "symbol", Name: "ArchiveClientGenerated", File: path,
+			Line: 1, EndLine: 1, Confidence: "EXACT",
+		}},
+	}
+	for _, tt := range []struct {
+		query string
+		want  int
+	}{
+		{"Explain watcher behavior and archive export", 0},
+		{"Inspect ArchiveClientGenerated", 1},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			request, err := normalizeContextRequest(ContextRequest{
+				Root: root, Query: tt.query, ProtocolVersion: AdaptiveV2,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pack, err := fallbackContextPack(index, request, ContextFallbackInsufficientRelevance, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pack, err = attachAdaptiveFallbackEvidence(pack, loadedContextIndex{Index: index, ScopeRoot: root}, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pack.SourceSections) != tt.want {
+				t.Fatalf("got %d sections, want %d: %+v", len(pack.SourceSections), tt.want, pack.SourceSections)
+			}
+		})
+	}
+}
+
+func BenchmarkContextRankBroadWorkspaceQuery(b *testing.B) {
+	facts := make([]scan.AgentContextFactRecord, 20_000)
+	for i := range facts {
+		name := fmt.Sprintf("ProjectWorker%d", i)
+		facts[i] = scan.AgentContextFactRecord{
+			ID: name, Kind: "symbol", Name: name, Qualified: "workspace." + name,
+			File: "internal/watch/watch.go", Line: i + 1, Confidence: "EXACT",
+		}
+	}
+	query := "Improve parallel workspace watchers, isolate unstable projects and reduce CPU, memory, and context token usage."
+	b.ResetTimer()
+	for range b.N {
+		rankContextFacts(facts, query)
+	}
+}

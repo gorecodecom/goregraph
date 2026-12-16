@@ -94,7 +94,10 @@ func attachAdaptiveCandidateEvidence(pack ContextPack, loaded loadedContextIndex
 	for _, token := range strings.Fields("which what when that this have from with without keep trace explain state current existing provided supplied describe determine behavior behaviour verhalten source sources file files project projects production evidence change changes required deren diese einer eines einen einem nicht sollen sollte welche erkläre nenne behalte vorhandene vorhandenen quellcode quelle quellen") {
 		delete(tokens, token)
 	}
-	storybookRequested := contextTokenSet(request.Query)["storybook"]
+	requestTokens := contextTokenSet(request.Query)
+	storybookRequested := requestTokens["storybook"]
+	requestsTests := contextQueryRequestsTests(request.Query)
+	requestsFixtures := requestsTests || requestTokens["fixture"] || requestTokens["fixtures"] || requestTokens["testdata"]
 	if len(tokens) == 0 && !storybookRequested {
 		return finalizeContextPackWithinBudget(pack, request)
 	}
@@ -150,6 +153,11 @@ func attachAdaptiveCandidateEvidence(pack ContextPack, loaded loadedContextIndex
 	seen := map[string]bool{}
 	for _, item := range ranked {
 		if lowRelevance && !exactCandidates[item.fact.ID] {
+			// A generic term overlap in a fixture is not production evidence.
+			path := "/" + strings.ToLower(filepath.ToSlash(item.fact.File))
+			if !requestsFixtures && strings.Contains(path, "/testdata/") {
+				continue
+			}
 			if len(exactCandidates) > 0 {
 				continue
 			}
@@ -192,7 +200,7 @@ func attachAdaptiveCandidateEvidence(pack ContextPack, loaded loadedContextIndex
 		if fact.Kind == "configuration" && scan.IsStorybookConfigurationSource(fact.File) && !storybookRequested {
 			continue
 		}
-		if fact.File == "" || fact.Line <= 0 || contextFactUsesTestSource(fact) && !contextQueryRequestsTests(request.Query) && storyPriorities[fact.ID] == 0 {
+		if fact.File == "" || fact.Line <= 0 || contextFactUsesTestSource(fact) && !requestsTests && storyPriorities[fact.ID] == 0 {
 			continue
 		}
 		candidate := sourceCandidate{FactID: fact.ID, Project: fact.Project, Path: fact.File, StartLine: fact.Line,
