@@ -31,6 +31,7 @@ type Index struct {
 	SemanticDependencies           []SemanticDependencyRecord
 	ScriptConfigs                  map[string]ScriptResolutionConfig `json:"script_configs,omitempty"`
 	scriptConfigLimitations        []string
+	unityAnimations                *unityAnimationCache
 }
 
 type ArchitectureCapabilityFact struct {
