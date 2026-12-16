@@ -277,7 +277,7 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 			return fmt.Errorf("read %s: %w", rel, err)
 		}
 		if int64(len(body)) != file.Size {
-			return fmt.Errorf("source changed during scan: %s", rel)
+			return fmt.Errorf("%w during scan: %s", ErrSourceChanged, rel)
 		}
 		if isBinary(body) {
 			if detectLanguage(rel) == "unity" {

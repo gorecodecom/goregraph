@@ -47,6 +47,68 @@ func TestWorkspaceUpdatePlanSkipsUnchangedAndSelectsModifiedProjects(t *testing.
 	}
 }
 
+func TestWorkspaceWatcherPlanKeepsSettlingProjectPending(t *testing.T) {
+	root := t.TempDir()
+	changing := filepath.Join(root, "services", "refreshing")
+	stable := filepath.Join(root, "services", "stable")
+	writeFile(t, changing, "go.mod", "module example.test/refreshing\n")
+	writeFile(t, stable, "go.mod", "module example.test/stable\n")
+	cfg := config.Defaults()
+	cfg.WorkspaceRoot = root
+	plan, err := WorkspaceWatcherUpdatePlan(context.Background(), root, cfg, BuildTargetAll, DefaultBuildOptions(), []string{changing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := workspaceUpdateItemsByProject(plan.Items)
+	if items["services/refreshing"].Action != WorkspaceUpdateActionDefer || items["services/stable"].Action != WorkspaceUpdateActionBuild {
+		t.Fatalf("unexpected watcher plan: %+v", plan.Items)
+	}
+	manual, err := WorkspaceUpdatePlan(root, cfg, BuildTargetAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workspaceUpdateItemsByProject(manual.Items)["services/refreshing"].Action != WorkspaceUpdateActionBuild {
+		t.Fatalf("manual planning did not include both unindexed projects: %+v", manual.Items)
+	}
+}
+
+func TestWorkspaceWatcherDefersProjectThatDisappearsDuringPlanning(t *testing.T) {
+	for _, mode := range []string{"watcher", "manual"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			changing := filepath.Join(root, "services", "refreshing")
+			stable := filepath.Join(root, "services", "stable")
+			writeFile(t, changing, "go.mod", "module example.test/refreshing\n")
+			writeFile(t, stable, "go.mod", "module example.test/stable\n")
+			destination := filepath.Join(t.TempDir(), "refreshing")
+			cfg := config.Defaults()
+			cfg.WorkspaceRoot = root
+			options := DefaultBuildOptions()
+			options.Observer = func(event BuildEvent) {
+				if event.Phase == "snapshot" && event.Project == filepath.Base(changing) && event.Outcome == "started" {
+					if err := os.Rename(changing, destination); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if mode == "manual" {
+				if _, err := WorkspaceUpdatePlanWithOptions(context.Background(), root, cfg, BuildTargetAll, options); err == nil {
+					t.Fatal("manual update accepted an incomplete project inventory")
+				}
+				return
+			}
+			plan, err := WorkspaceWatcherUpdatePlan(context.Background(), root, cfg, BuildTargetAll, options, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := workspaceUpdateItemsByProject(plan.Items)
+			if items["services/refreshing"].Action != WorkspaceUpdateActionDefer || items["services/stable"].Action != WorkspaceUpdateActionBuild {
+				t.Fatalf("unexpected watcher plan: %+v", plan.Items)
+			}
+		})
+	}
+}
+
 func TestWorkspaceUpdatePlanDetectsAddedAndDeletedFiles(t *testing.T) {
 	workspace := t.TempDir()
 	project := filepath.Join(workspace, "services", "orders")

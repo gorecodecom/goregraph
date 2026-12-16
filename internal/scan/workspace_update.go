@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +21,8 @@ const (
 	WorkspaceUpdateActionBuild = "build"
 	// WorkspaceUpdateActionSkip marks a project whose existing index is current.
 	WorkspaceUpdateActionSkip = "skip"
+	// WorkspaceUpdateActionDefer preserves an unstable project's existing output.
+	WorkspaceUpdateActionDefer = "defer"
 )
 
 // WorkspaceUpdatePlanRecord describes the projects inspected by a workspace update.
@@ -60,6 +63,20 @@ func ProjectUpdateNeeded(ctx context.Context, root string, target BuildTarget, o
 
 // WorkspaceUpdatePlanWithOptions compares current inputs with cancellable snapshots.
 func WorkspaceUpdatePlanWithOptions(ctx context.Context, root string, cfg config.Config, target BuildTarget, options BuildOptions) (WorkspaceUpdatePlanRecord, error) {
+	return workspaceUpdatePlan(ctx, root, cfg, target, options, nil)
+}
+
+// WorkspaceWatcherUpdatePlan keeps unstable projects pending so a workspace
+// watcher can continue to process the stable projects from this inventory.
+func WorkspaceWatcherUpdatePlan(ctx context.Context, root string, cfg config.Config, target BuildTarget, options BuildOptions, deferred []string) (WorkspaceUpdatePlanRecord, error) {
+	waiting := make(map[string]bool, len(deferred))
+	for _, path := range deferred {
+		waiting[path] = true
+	}
+	return workspaceUpdatePlan(ctx, root, cfg, target, options, waiting)
+}
+
+func workspaceUpdatePlan(ctx context.Context, root string, cfg config.Config, target BuildTarget, options BuildOptions, waiting map[string]bool) (WorkspaceUpdatePlanRecord, error) {
 	if err := options.validate(); err != nil {
 		return WorkspaceUpdatePlanRecord{}, err
 	}
@@ -82,14 +99,40 @@ func WorkspaceUpdatePlanWithOptions(ctx context.Context, root string, cfg config
 		if err := ctx.Err(); err != nil {
 			return WorkspaceUpdatePlanRecord{}, err
 		}
+		deferProject := func(reason string) {
+			plan.Items = append(plan.Items, WorkspaceUpdateItemRecord{
+				Project: project.Project, AbsPath: project.AbsPath, Action: WorkspaceUpdateActionDefer, Reason: reason,
+			})
+		}
+		if waiting[project.AbsPath] {
+			deferProject("project inputs are settling")
+			continue
+		}
 		options.emit("snapshot", project.AbsPath, "", "started", len(plan.Items), len(projects.Items), time.Now())
 		item, err := workspaceProjectUpdateItemWithOptions(ctx, project, target, options)
 		if err != nil {
+			if waiting != nil && IsWorkspaceProjectInputConflict(project.AbsPath, err) {
+				deferProject(err.Error())
+				continue
+			}
 			return WorkspaceUpdatePlanRecord{}, fmt.Errorf("inspect %s: %w", project.Project, err)
 		}
 		plan.Items = append(plan.Items, item)
 	}
 	return plan, nil
+}
+
+// IsWorkspaceProjectInputConflict identifies a known content race or confirms
+// that a project root disappeared after discovery.
+func IsWorkspaceProjectInputConflict(path string, err error) bool {
+	if errors.Is(err, ErrSourceChanged) {
+		return true
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, statErr := os.Lstat(path)
+	return errors.Is(statErr, os.ErrNotExist)
 }
 
 func workspaceProjectUpdateItem(project WorkspaceProjectScanItemRecord, target BuildTarget) (WorkspaceUpdateItemRecord, error) {

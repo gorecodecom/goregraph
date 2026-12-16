@@ -113,6 +113,8 @@ type Status struct {
 	Commit         string         `json:"commit,omitempty"`
 	Progress       *Progress      `json:"progress,omitempty"`
 	LastUpdate     *UpdateSummary `json:"last_update,omitempty"`
+
+	SettlingProjects []string `json:"settling_projects,omitempty"`
 }
 
 // UpdateSummary records observed wall time for the most recent update attempt.
@@ -165,6 +167,8 @@ type runtimeState struct {
 	Upgrading     bool           `json:"upgrading,omitempty"`
 	Progress      *Progress      `json:"progress,omitempty"`
 	LastUpdate    *UpdateSummary `json:"last_update,omitempty"`
+
+	SettlingProjects []string `json:"settling_projects,omitempty"`
 }
 
 // Resolve canonicalizes a selected root without creating watcher state.
@@ -534,6 +538,7 @@ func GetStatus(root Root) (Status, error) {
 		}
 	}
 	status.LastError = live.LastError
+	status.SettlingProjects = live.SettlingProjects
 	if live.CheckError != "" {
 		if status.LastError != "" {
 			status.LastError += "; "
@@ -677,7 +682,11 @@ func RunWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 // that ignores it for the shutdown grace period makes RunContext fail with
 // ErrShutdownTimeout so the process can exit.
 func RunContext(ctx context.Context, root Root, update func(context.Context, func(scan.BuildEvent)) error, options Options) error {
-	return runWatcher(ctx, root, update, newFingerprinter().snapshot, newRunSettings(options))
+	fingerprints := newFingerprinter()
+	if root.Workspace {
+		fingerprints.settler = &workspaceSettler{}
+	}
+	return runWatcherWithSettler(ctx, root, update, fingerprints.snapshot, newRunSettings(options), fingerprints.settler)
 }
 
 func runWithProgress(ctx context.Context, root Root, update func(func(scan.BuildEvent)) error, snapshot func(context.Context, Root) (string, error)) error {
@@ -686,6 +695,10 @@ func runWithProgress(ctx context.Context, root Root, update func(func(scan.Build
 }
 
 func runWatcher(ctx context.Context, root Root, update func(context.Context, func(scan.BuildEvent)) error, snapshot func(context.Context, Root) (string, error), settings runSettings) error {
+	return runWatcherWithSettler(ctx, root, update, snapshot, settings, nil)
+}
+
+func runWatcherWithSettler(ctx context.Context, root Root, update func(context.Context, func(scan.BuildEvent)) error, snapshot func(context.Context, Root) (string, error), settings runSettings, settler *workspaceSettler) error {
 	if err := requireExistingRoot(root); err != nil {
 		return err
 	}
@@ -817,7 +830,11 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 				_ = publish()
 			}
 		}
-		updateContext, cancelUpdate := context.WithCancel(ctx)
+		parent := ctx
+		if settler != nil && len(settler.deferred) > 0 {
+			parent = context.WithValue(parent, deferredWorkspaceProjectsKey{}, append([]string(nil), settler.deferred...))
+		}
+		updateContext, cancelUpdate := context.WithCancel(parent)
 		defer cancelUpdate()
 		completed := make(chan error, 1)
 		go func() { completed <- update(updateContext, report) }()
@@ -890,9 +907,18 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 	}
 	var checkLogged string
 	checked := func() {
+		var settling []string
+		if settler != nil {
+			for _, project := range settler.deferred {
+				if relative, err := filepath.Rel(root.Path, project); err == nil {
+					settling = append(settling, filepath.ToSlash(relative))
+				}
+			}
+		}
 		mutex.Lock()
 		live.LastCheck = time.Now()
 		live.CheckError = ""
+		live.SettlingProjects = settling
 		mutex.Unlock()
 		checkLogged = ""
 	}
@@ -907,6 +933,9 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 		}
 	}
 	check := func() (string, error) {
+		if settler != nil {
+			settler.window = settleWindow(lastAttempt, 0)
+		}
 		mutex.Lock()
 		live.CheckStarted = time.Now()
 		mutex.Unlock()
@@ -994,12 +1023,15 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 			}
 			checked()
 			if current == previous {
-				if root.Workspace {
+				if root.Workspace && (settler == nil || len(settler.deferred) == 0) {
 					idleInterval = min(2*idleInterval, maxIdleCheckInterval)
 					if changes != nil {
 						idleInterval = maxIdleCheckInterval
 					}
 					nextIdleCheck = time.Now().Add(idleInterval)
+				} else if settler != nil {
+					nextIdleCheck = time.Time{}
+					idleInterval = pollInterval
 				}
 				pending, firstChangeAt = "", time.Time{}
 				if !retryAt.IsZero() && !time.Now().Before(retryAt) {
@@ -1017,11 +1049,11 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 				if firstChangeAt.IsZero() {
 					firstChangeAt = changedAt
 				}
-				if !starved {
+				if !starved && settler == nil {
 					continue
 				}
 			}
-			if !starved && time.Since(changedAt) < settleWindow(lastAttempt, failures) {
+			if settler == nil && !starved && time.Since(changedAt) < settleWindow(lastAttempt, failures) {
 				continue
 			}
 			firstChangeAt = time.Time{}
@@ -1029,7 +1061,7 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 			if err != nil {
 				return err
 			}
-			if applied || resourceLimited {
+			if applied || resourceLimited || settler != nil {
 				previous = current
 			}
 			pending = ""
@@ -1326,7 +1358,10 @@ func ownsNamedLock(root Root, token, name string) bool {
 
 // fingerprinter derives the change fingerprint of a root. A cache lets
 // unchanged files skip reading; a zero value re-reads everything.
-type fingerprinter struct{ cache *scan.SnapshotCache }
+type fingerprinter struct {
+	cache   *scan.SnapshotCache
+	settler *workspaceSettler
+}
 
 func newFingerprinter() *fingerprinter { return &fingerprinter{cache: scan.NewSnapshotCache()} }
 
@@ -1359,19 +1394,41 @@ func (f *fingerprinter) snapshot(ctx context.Context, root Root) (string, error)
 			}
 		}
 	}
+	observations := make(map[string]workspaceProjectObservation, len(roots))
 	for _, path := range roots {
 		cfg, err := config.Load(path)
 		if err != nil {
+			if f.settler != nil && scan.IsWorkspaceProjectInputConflict(path, err) {
+				observations[path] = workspaceProjectObservation{changing: true}
+				continue
+			}
 			return "", err
 		}
 		cfg.UpdateGitignore = false
 		records, report, err := f.cache.ProjectFiles(ctx, path, cfg)
 		if err != nil {
+			if f.settler != nil && scan.IsWorkspaceProjectInputConflict(path, err) {
+				observations[path] = workspaceProjectObservation{changing: true}
+				continue
+			}
 			return "", err
 		}
-		_, _ = fmt.Fprintf(hash, "%s:%s:%v\n", path, report.IgnoreDigest, cfg)
+		projectHash := hash
+		if f.settler != nil {
+			projectHash = sha256.New()
+		}
+		_, _ = fmt.Fprintf(projectHash, "%s:%s:%v\n", path, report.IgnoreDigest, cfg)
 		for _, record := range records {
-			_, _ = fmt.Fprintf(hash, "%s:%s\n", record.Path, record.Hash)
+			_, _ = fmt.Fprintf(projectHash, "%s:%s\n", record.Path, record.Hash)
+		}
+		if f.settler != nil {
+			observations[path] = workspaceProjectObservation{fingerprint: hex.EncodeToString(projectHash.Sum(nil))}
+		}
+	}
+	if f.settler != nil {
+		stable := f.settler.observe(observations, time.Now())
+		for _, path := range roots {
+			_, _ = fmt.Fprintf(hash, "%s:%s\n", path, stable[path])
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil

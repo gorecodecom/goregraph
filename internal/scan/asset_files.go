@@ -71,7 +71,7 @@ func binaryAssetRecord(ctx context.Context, root string, file WalkedFile) (FileR
 		return FileRecord{}, err
 	}
 	if total != file.Size || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-		return FileRecord{}, fmt.Errorf("asset changed during inventory: %s", file.Path)
+		return FileRecord{}, fmt.Errorf("%w during asset inventory: %s", ErrSourceChanged, file.Path)
 	}
 	language := "unity"
 	if strings.EqualFold(filepath.Ext(file.Path), ".blend") {

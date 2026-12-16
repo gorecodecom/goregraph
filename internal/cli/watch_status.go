@@ -10,6 +10,9 @@ import (
 )
 
 func printWatchActivity(stdout io.Writer, status watch.Status) {
+	for _, path := range status.SettlingProjects {
+		fmt.Fprintf(stdout, "Waiting for stable input: %q\n", path)
+	}
 	switch {
 	case !status.Running && status.Supervised:
 		fmt.Fprintln(stdout, "Activity: waiting for supervised watcher")

@@ -360,7 +360,12 @@ func runWorkspaceUpdate(args []string, stdout, stderr io.Writer, execution build
 			}
 		}
 	}
-	plan, err := scan.WorkspaceUpdatePlanWithOptions(execution.ctx, root, loaded, target, execution.options)
+	var plan scan.WorkspaceUpdatePlanRecord
+	if execution.watcher {
+		plan, err = scan.WorkspaceWatcherUpdatePlan(execution.ctx, root, loaded, target, execution.options, watch.DeferredWorkspaceProjects(execution.ctx))
+	} else {
+		plan, err = scan.WorkspaceUpdatePlanWithOptions(execution.ctx, root, loaded, target, execution.options)
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "error: workspace update failed: %v\n", err)
 		if err.Error() == "no GoreGraph workspace detected" {
@@ -374,9 +379,13 @@ func runWorkspaceUpdate(args []string, stdout, stderr io.Writer, execution build
 	}
 
 	buildCount := 0
+	var pending []string
 	for _, item := range plan.Items {
 		if item.Action == scan.WorkspaceUpdateActionBuild {
 			buildCount++
+		}
+		if item.Action == scan.WorkspaceUpdateActionDefer {
+			pending = append(pending, item.Project)
 		}
 	}
 	updated := 0
@@ -389,6 +398,10 @@ func runWorkspaceUpdate(args []string, stdout, stderr io.Writer, execution build
 			}
 			projectConfig, err := configLoader.load(item.AbsPath)
 			if err != nil {
+				if execution.watcher && scan.IsWorkspaceProjectInputConflict(item.AbsPath, err) {
+					unstable = i
+					return fmt.Errorf("%w while loading %s: %w", scan.ErrSourceChanged, item.Project, err)
+				}
 				return fmt.Errorf("loading %s failed: %w", item.Project, err)
 			}
 			projectConfig.UpdateGitignore = loaded.UpdateGitignore
@@ -444,10 +457,18 @@ func runWorkspaceUpdate(args []string, stdout, stderr io.Writer, execution build
 	if buildCount > 0 {
 		// Never reuse a partially prepared stage. Each transient failure
 		// removes one project from this attempt and leaves it pending for retry.
-		var pending []string
 		for buildCount > 0 {
 			unstable = -1
 			err = scan.WithWorkspaceUpdatePublication(execution.ctx, loaded, plan, execution.options, prepare)
+			var conflict *scan.WorkspaceProjectPreparationConflict
+			if execution.watcher && unstable < 0 && errors.As(err, &conflict) {
+				for i, item := range plan.Items {
+					if item.Project == conflict.Project && item.Action == scan.WorkspaceUpdateActionBuild {
+						unstable = i
+						break
+					}
+				}
+			}
 			if unstable < 0 || !errors.Is(err, scan.ErrSourceChanged) || execution.ctx.Err() != nil {
 				break
 			}
@@ -455,15 +476,15 @@ func runWorkspaceUpdate(args []string, stdout, stderr io.Writer, execution build
 			plan.Items[unstable].Action = scan.WorkspaceUpdateActionSkip
 			buildCount--
 		}
-		if len(pending) > 0 {
-			if err == nil {
-				err = fmt.Errorf("published %d stable project(s), pending retry for %s: %w", updated, strings.Join(pending, ", "), scan.ErrSourceChanged)
-			} else {
-				err = fmt.Errorf("pending retry for %s: %w", strings.Join(pending, ", "), err)
-			}
-		}
 	} else {
 		err = prepare(execution.options)
+	}
+	if len(pending) > 0 {
+		if err == nil {
+			err = fmt.Errorf("published %d stable project(s), pending retry for %s: %w", updated, strings.Join(pending, ", "), scan.ErrSourceChanged)
+		} else {
+			err = fmt.Errorf("pending retry for %s: %w", strings.Join(pending, ", "), err)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "error: workspace update failed: %v\n", err)

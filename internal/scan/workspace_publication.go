@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,6 +33,9 @@ func WithWorkspaceUpdatePublication(ctx context.Context, cfg config.Config, plan
 		}
 		projectConfig, err := config.Load(item.AbsPath)
 		if err != nil {
+			if IsWorkspaceProjectInputConflict(item.AbsPath, err) {
+				return &WorkspaceProjectPreparationConflict{Project: item.Project, cause: err}
+			}
 			return err
 		}
 		roots[filepath.Join(item.AbsPath, projectConfig.OutputDir)] = true
@@ -95,6 +99,21 @@ func WithWorkspaceUpdatePublication(ctx context.Context, cfg config.Config, plan
 		}
 		return nil
 	}, nil)
+}
+
+// WorkspaceProjectPreparationConflict identifies the project whose input
+// disappeared before its publication stage could be prepared.
+type WorkspaceProjectPreparationConflict struct {
+	Project string
+	cause   error
+}
+
+func (err *WorkspaceProjectPreparationConflict) Error() string {
+	return fmt.Sprintf("%s before preparing %s: %v", ErrSourceChanged, err.Project, err.cause)
+}
+
+func (err *WorkspaceProjectPreparationConflict) Unwrap() []error {
+	return []error{ErrSourceChanged, err.cause}
 }
 
 func movePreparedFiles(from, to, except string) error {
