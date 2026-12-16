@@ -76,6 +76,9 @@ func printWatchUpdateSummary(writer io.Writer, summary *watch.UpdateSummary) {
 		outcome = "succeeded"
 	}
 	fmt.Fprintf(writer, "Last update attempt: %s (%s)\n", outcome, summary.Duration.Round(time.Millisecond))
+	if summary.PeakMemoryBytes > 0 {
+		fmt.Fprintf(writer, "Peak memory during update: %d MiB (Go runtime)\n", summary.PeakMemoryBytes>>20)
+	}
 	phases := make([]string, 0, len(summary.PhaseDurations))
 	for phase := range summary.PhaseDurations {
 		phases = append(phases, phase)

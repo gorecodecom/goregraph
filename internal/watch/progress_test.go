@@ -2,8 +2,11 @@ package watch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,5 +101,99 @@ func TestProgressReportsWorkWithoutConfusingHeartbeatsAndClearsFinishedAttempts(
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func updateSummaryAfter(t *testing.T, root Root, update func(func(scan.BuildEvent)) error) *UpdateSummary {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- RunWithProgress(ctx, root, update) }()
+	waitFor(t, func() bool {
+		status, _ := GetStatus(root)
+		return status.LastUpdate != nil
+	})
+	status, err := GetStatus(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return status.LastUpdate
+}
+
+func TestUpdateSummaryCarriesPeakMemoryOfAnAllocatingUpdate(t *testing.T) {
+	root := restartFixture(t)
+	original := peakSampleInterval
+	peakSampleInterval = 5 * time.Millisecond
+	t.Cleanup(func() { peakSampleInterval = original })
+	var keep []byte
+	summary := updateSummaryAfter(t, root, func(func(scan.BuildEvent)) error {
+		keep = make([]byte, 32<<20)
+		for i := range keep {
+			keep[i] = 1
+		}
+		time.Sleep(20 * time.Millisecond)
+		return nil
+	})
+	if summary.PeakMemoryBytes < uint64(len(keep)) {
+		t.Fatalf("peak %d MiB is below the live allocation", summary.PeakMemoryBytes>>20)
+	}
+}
+
+func TestPeakMemoryIsMeasuredPerUpdate(t *testing.T) {
+	original, originalInterval := memoryInUse, peakSampleInterval
+	peakSampleInterval = 2 * time.Millisecond
+	t.Cleanup(func() { memoryInUse, peakSampleInterval = original, originalInterval })
+	var level atomic.Uint64
+	memoryInUse = level.Load
+	level.Store(1 << 30)
+	stop := trackPeakMemory()
+	time.Sleep(10 * time.Millisecond)
+	level.Store(64 << 20)
+	time.Sleep(10 * time.Millisecond)
+	if peak := stop(); peak != 1<<30 {
+		t.Fatalf("first peak = %d", peak)
+	}
+	level.Store(32 << 20)
+	stop = trackPeakMemory()
+	time.Sleep(10 * time.Millisecond)
+	level.Store(48 << 20)
+	if peak := stop(); peak != 48<<20 {
+		t.Fatalf("second update reported %d MiB instead of its own peak", peak>>20)
+	}
+}
+
+func TestPeakSamplerStopsWithTheUpdate(t *testing.T) {
+	original, originalInterval := memoryInUse, peakSampleInterval
+	peakSampleInterval = time.Millisecond
+	t.Cleanup(func() { memoryInUse, peakSampleInterval = original, originalInterval })
+	var calls atomic.Int64
+	memoryInUse = func() uint64 { calls.Add(1); return 1 }
+	stop := trackPeakMemory()
+	time.Sleep(10 * time.Millisecond)
+	stop()
+	settled := calls.Load()
+	time.Sleep(20 * time.Millisecond)
+	if calls.Load() != settled {
+		t.Fatal("sampler kept running after the update ended")
+	}
+}
+
+func TestUpdateSummaryWithoutPeakMemoryStillDecodes(t *testing.T) {
+	var summary UpdateSummary
+	if err := json.Unmarshal([]byte(`{"started":"2026-01-01T00:00:00Z","finished":"2026-01-01T00:00:01Z","duration":1000000000,"succeeded":true,"phase_durations":{}}`), &summary); err != nil || summary.PeakMemoryBytes != 0 || !summary.Succeeded {
+		t.Fatalf("old state file decoded as %+v %v", summary, err)
+	}
+	body, err := json.Marshal(UpdateSummary{})
+	if err != nil || strings.Contains(string(body), "peak_memory_bytes") {
+		t.Fatalf("zero peak is serialized: %s %v", body, err)
+	}
+	body, err = json.Marshal(UpdateSummary{PeakMemoryBytes: 5})
+	if err != nil || !strings.Contains(string(body), `"peak_memory_bytes":5`) {
+		t.Fatalf("peak is not serialized: %s %v", body, err)
 	}
 }

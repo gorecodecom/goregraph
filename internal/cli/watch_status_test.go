@@ -263,3 +263,18 @@ func TestWatchActivityReportsMeasuredAttemptAndSlowestPhases(t *testing.T) {
 		t.Fatal(output.String())
 	}
 }
+
+func TestWatchActivityReportsPeakMemoryOnlyWhenRecorded(t *testing.T) {
+	status := watch.Status{LastUpdate: &watch.UpdateSummary{Succeeded: true, Duration: time.Second, PeakMemoryBytes: 1874 << 20}}
+	var output bytes.Buffer
+	printWatchActivity(&output, status)
+	if !strings.Contains(output.String(), "Peak memory during update: 1874 MiB (Go runtime)") {
+		t.Fatalf("missing peak memory: %s", output.String())
+	}
+	status.LastUpdate.PeakMemoryBytes = 0
+	output.Reset()
+	printWatchActivity(&output, status)
+	if strings.Contains(output.String(), "Peak memory") || !strings.Contains(output.String(), "Last update attempt") {
+		t.Fatalf("zero peak was rendered or the summary vanished: %s", output.String())
+	}
+}

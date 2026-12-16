@@ -119,6 +119,9 @@ type UpdateSummary struct {
 	Duration       time.Duration            `json:"duration"`
 	Succeeded      bool                     `json:"succeeded"`
 	PhaseDurations map[string]time.Duration `json:"phase_durations"`
+	// PeakMemoryBytes is the largest memory in use by the Go runtime sampled
+	// during the attempt; it is not the process RSS. Zero when not recorded.
+	PeakMemoryBytes uint64 `json:"peak_memory_bytes,omitempty"`
 }
 
 // Progress describes observed build work independently of process heartbeats.
@@ -773,6 +776,7 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 		live.UpdateStarted = started
 		live.Progress = nil
 		mutex.Unlock()
+		stopPeak := trackPeakMemory()
 		_ = publish()
 		var lastPublished time.Time
 		phaseDurations := make(map[string]time.Duration)
@@ -831,6 +835,7 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 			}
 		}
 		stopGuard()
+		peakMemory := stopPeak()
 		resourceLimited = errors.Is(err, ErrResourceLimit)
 		finished := time.Now()
 		if fatal == nil {
@@ -839,7 +844,7 @@ func runWatcher(ctx context.Context, root Root, update func(context.Context, fun
 		mutex.Lock()
 		lastAttempt = finished.Sub(started)
 		phaseDurations[phase] += finished.Sub(phaseStarted)
-		live.LastUpdate = &UpdateSummary{Started: started, Finished: finished, Duration: finished.Sub(started), Succeeded: err == nil && ctx.Err() == nil, PhaseDurations: phaseDurations}
+		live.LastUpdate = &UpdateSummary{Started: started, Finished: finished, Duration: finished.Sub(started), Succeeded: err == nil && ctx.Err() == nil, PhaseDurations: phaseDurations, PeakMemoryBytes: peakMemory}
 		live.UpdateStarted = time.Time{}
 		live.Progress = nil
 		if fatal != nil {
