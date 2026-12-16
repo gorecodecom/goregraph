@@ -286,7 +286,7 @@ func projectFileRecord(ctx context.Context, root string, file WalkedFile) (FileR
 		return FileRecord{}, false, fmt.Errorf("read %s: %w", file.Path, err)
 	}
 	if int64(len(body)) != file.Size {
-		return FileRecord{}, false, fmt.Errorf("source changed during snapshot: %s", file.Path)
+		return FileRecord{}, false, fmt.Errorf("%w during snapshot: %s", ErrSourceChanged, file.Path)
 	}
 	if isBinary(body) && detectLanguage(file.Path) != "unity" {
 		return FileRecord{}, false, nil

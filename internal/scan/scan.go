@@ -24,6 +24,9 @@ const (
 	SchemaVersion = 3
 )
 
+// ErrSourceChanged identifies a transient input race, not a failed output write.
+var ErrSourceChanged = errors.New("source inputs changed")
+
 var IndexGeneratedFiles = []string{
 	"tooling.json",
 	"freshness.json",
@@ -207,7 +210,7 @@ func RunBuildWithOptions(ctx context.Context, root string, cfg config.Config, ta
 		return Result{}, err
 	}
 	if index.BuildIdentity.SourceFingerprint != sourceFingerprint(currentFiles) || index.IgnoreDigest != currentReport.IgnoreDigest {
-		return Result{}, fmt.Errorf("source inputs changed during analysis; retry the build")
+		return Result{}, fmt.Errorf("%w during analysis; retry the build", ErrSourceChanged)
 	}
 	options.emit("project", resolved, "", "started", 0, 0, started)
 	if err := writeOutputsWithOptions(ctx, out, resolved, cfg, index, skipped, started, target, options); err != nil {
@@ -524,7 +527,7 @@ func writeOutputsWithOptions(ctx context.Context, out, root string, cfg config.C
 				return err
 			}
 			if sourceFingerprint(files) != index.BuildIdentity.SourceFingerprint || report.IgnoreDigest != index.IgnoreDigest {
-				return fmt.Errorf("source inputs changed during publication; retry the build")
+				return fmt.Errorf("%w during publication; retry the build", ErrSourceChanged)
 			}
 			return nil
 		},

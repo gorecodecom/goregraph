@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -379,8 +380,10 @@ func runWorkspaceUpdate(args []string, stdout, stderr io.Writer, execution build
 		}
 	}
 	updated := 0
+	unstable := -1
 	prepare := func(options scan.BuildOptions) error {
-		for _, item := range plan.Items {
+		updated = 0
+		for i, item := range plan.Items {
 			if item.Action != scan.WorkspaceUpdateActionBuild {
 				continue
 			}
@@ -410,6 +413,9 @@ func runWorkspaceUpdate(args []string, stdout, stderr io.Writer, execution build
 			}
 			result, err := scan.RunBuildWithOptions(execution.ctx, item.AbsPath, projectConfig, target, projectOptions)
 			if err != nil {
+				if execution.watcher && errors.Is(err, scan.ErrSourceChanged) {
+					unstable = i
+				}
 				return fmt.Errorf("building %s failed: %w", item.Project, err)
 			}
 			updated++
@@ -436,7 +442,26 @@ func runWorkspaceUpdate(args []string, stdout, stderr io.Writer, execution build
 		return nil
 	}
 	if buildCount > 0 {
-		err = scan.WithWorkspaceUpdatePublication(execution.ctx, loaded, plan, execution.options, prepare)
+		// Never reuse a partially prepared stage. Each transient failure
+		// removes one project from this attempt and leaves it pending for retry.
+		var pending []string
+		for buildCount > 0 {
+			unstable = -1
+			err = scan.WithWorkspaceUpdatePublication(execution.ctx, loaded, plan, execution.options, prepare)
+			if unstable < 0 || !errors.Is(err, scan.ErrSourceChanged) || execution.ctx.Err() != nil {
+				break
+			}
+			pending = append(pending, plan.Items[unstable].Project)
+			plan.Items[unstable].Action = scan.WorkspaceUpdateActionSkip
+			buildCount--
+		}
+		if len(pending) > 0 {
+			if err == nil {
+				err = fmt.Errorf("published %d stable project(s), pending retry for %s: %w", updated, strings.Join(pending, ", "), scan.ErrSourceChanged)
+			} else {
+				err = fmt.Errorf("pending retry for %s: %w", strings.Join(pending, ", "), err)
+			}
+		}
 	} else {
 		err = prepare(execution.options)
 	}

@@ -332,7 +332,7 @@ func runWatch(args []string, stdout, stderr io.Writer) int {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		update := func(updateCtx context.Context, report func(scan.BuildEvent)) error {
-			execution := buildExecution{ctx: updateCtx, options: scan.DefaultBuildOptions()}
+			execution := buildExecution{ctx: updateCtx, options: scan.DefaultBuildOptions(), watcher: true}
 			execution.options.Observer = report
 			if !workspace {
 				needed, err := scan.ProjectUpdateNeeded(updateCtx, root.Path, scan.BuildTargetAll, execution.options)
