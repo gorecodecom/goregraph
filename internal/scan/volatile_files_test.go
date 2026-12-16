@@ -114,8 +114,15 @@ func TestWalkTreatsVanishedFilesAsAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(visited, []string{"a.go"}) {
-		t.Fatalf("visited = %v", visited)
+	want := []string{"a.go"}
+	if runtime.GOOS == "windows" {
+		// A Windows directory listing already carries each file's metadata, so
+		// a file deleted after the listing is still visited. Reading it then
+		// reports fs.ErrNotExist, which the inventory treats as absent.
+		want = []string{"a.go", "b.go"}
+	}
+	if !reflect.DeepEqual(visited, want) {
+		t.Fatalf("visited = %v, want %v", visited, want)
 	}
 }
 
