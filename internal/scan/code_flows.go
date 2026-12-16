@@ -2,6 +2,7 @@ package scan
 
 import (
 	"fmt"
+	"go/types"
 	"sort"
 	"strings"
 )
@@ -37,6 +38,11 @@ func buildGenericCallGraph(code CodeIntelligenceRecord) CallGraphRecord {
 						continue
 					}
 					_, reason := resolveGoCodeCallWithReason(function, call, functions)
+					if reason == "target_not_indexed" && call.goScope.receiver == nil {
+						if _, builtin := types.Universe.Lookup(call.Method).(*types.Builtin); builtin {
+							continue
+						}
+					}
 					diagnostics = append(diagnostics, GoCallDiagnosticRecord{File: function.File, Line: call.Line, Caller: function.Name, Method: call.Method, Reason: reason})
 				}
 				continue

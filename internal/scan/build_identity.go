@@ -8,7 +8,7 @@ import (
 
 const (
 	currentExtractorRevision = "14"
-	currentResolverRevision  = "11"
+	currentResolverRevision  = "12"
 	currentAgentRevision     = "12"
 	currentDashboardRevision = "7"
 )

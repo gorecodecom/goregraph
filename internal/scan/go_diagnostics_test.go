@@ -27,6 +27,7 @@ func Duplicate() {}
 func Duplicate() {}
 func Ambiguous() { Duplicate() }
 func Conversion(value int) { _ = Value{}; _ = int(value) }
+func Builtins() { s := make([]int, 0); s = append(s, len(s)); clear(s) }
 `,
 	}
 	var code CodeIntelligenceRecord
@@ -58,6 +59,29 @@ func Conversion(value int) { _ = Value{}; _ = int(value) }
 	merged := mergeCallGraphs(graph, graph)
 	if !reflect.DeepEqual(merged.UnresolvedCalls, graph.UnresolvedCalls) {
 		t.Fatal("diagnostics lost or duplicated in graph merge")
+	}
+}
+
+func TestGoShadowedBuiltinsKeepCallsAndDiagnostics(t *testing.T) {
+	body := `package sample
+func len() {}
+func Known() { len() }
+func WrongArity() { len(1) }
+func Dynamic(make func()) { make() }
+`
+	functions, scope := extractGoCodeIntelligence(FileRecord{Path: "main.go", Language: "go"}, body)
+	code := CodeIntelligenceRecord{Functions: functions, goFiles: []*goFileScope{scope}}
+	bindGoCodePackages(&code, nil)
+	graph := buildGenericCallGraph(code)
+	if len(graph.Edges) != 1 || graph.Edges[0].To.Method != "len" {
+		t.Fatalf("shadowed function lost: %+v", graph.Edges)
+	}
+	reasons := map[string]string{}
+	for _, diagnostic := range graph.UnresolvedCalls {
+		reasons[diagnostic.Caller] = diagnostic.Reason
+	}
+	if len(reasons) != 2 || reasons["Dynamic"] != "dynamic_function_value" || reasons["WrongArity"] != "argument_mismatch" {
+		t.Fatalf("unexpected diagnostics: %+v", reasons)
 	}
 }
 
