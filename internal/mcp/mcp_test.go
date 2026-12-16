@@ -291,21 +291,27 @@ func TestInitializeInstructsAgentsToReuseIncludedSource(t *testing.T) {
 	}
 }
 
-func TestInitializeAdaptiveInstructionRequiresSideEffectConditions(t *testing.T) {
-	result := handle(request{JSONRPC: "2.0", ID: 1, Method: "initialize"}, Options{ProtocolVersion: agentguide.AdaptiveV2})
+func TestAdaptiveToolDescriptionRequiresSideEffectConditions(t *testing.T) {
+	result := handle(request{JSONRPC: "2.0", ID: 1, Method: "tools/list"}, Options{ProtocolVersion: agentguide.AdaptiveV2})
 	body, err := json.Marshal(result.Result)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var payload struct {
-		Instructions string `json:"instructions"`
+		Tools []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"tools"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		t.Fatal(err)
 	}
+	if len(payload.Tools) != 1 || payload.Tools[0].Name != "task_context" {
+		t.Fatalf("unexpected adaptive tools: %#v", payload.Tools)
+	}
 	for _, want := range []string{"existing observable side effects of each relevant mutation", "guard, skip and recipient rules"} {
-		if !strings.Contains(payload.Instructions, want) {
-			t.Errorf("adaptive MCP initialize omits %q", want)
+		if !strings.Contains(payload.Tools[0].Description, want) {
+			t.Errorf("adaptive MCP task_context description omits %q", want)
 		}
 	}
 }

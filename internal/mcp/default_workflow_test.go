@@ -83,6 +83,28 @@ func TestServerDefaultAdvertisesAdaptiveWorkflowAndSafeParameterDefaults(t *test
 	}
 }
 
+func TestAdaptiveGuidanceIsCompactAndToolDescriptionIsStandalone(t *testing.T) {
+	options := Options{ProtocolVersion: agentguide.AdaptiveV2}
+	initial := handle(request{Method: "initialize"}, options).Result.(map[string]any)["instructions"].(string)
+	description := tools(options)[0]["description"].(string)
+	fullGuide, err := agentguide.Instruction(agentguide.AdaptiveV2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("adaptive MCP guidance uses %d bytes", len(initial)+len(description))
+	if got, limit := len(initial)+len(description), len(fullGuide)/2; got > limit {
+		t.Errorf("adaptive MCP guidance uses %d bytes, want at most %d", got, limit)
+	}
+	for _, field := range []string{"read_receipt", "verification_requests", "fallback_required", "retry_allowed", "previous_context_id", "source_omissions", "caller's permissions"} {
+		if !strings.Contains(description, field) {
+			t.Errorf("standalone tool description lacks %q", field)
+		}
+		if strings.Contains(initial, field) {
+			t.Errorf("initialization repeats tool guidance for %q", field)
+		}
+	}
+}
+
 func TestTaskContextReportsBothInvalidLimitsBeforeAccessingRoot(t *testing.T) {
 	_, err := callTool(Options{}, "task_context", map[string]any{"root": "missing-root", "query": "explain the handler", "budget_tokens": float64(30000), "max_files": float64(50)})
 	if err == nil {
