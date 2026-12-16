@@ -43,6 +43,7 @@ type ContextRequest struct {
 	PreviousContextID string `json:"previous_context_id,omitempty"`
 	ProtocolVersion   string `json:"protocol_version,omitempty"`
 	sourceSearchID    string
+	indexCache        *contextIndexCache
 }
 
 type ContextLocation struct {

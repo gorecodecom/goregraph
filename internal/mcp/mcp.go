@@ -45,6 +45,7 @@ type callParams struct {
 type Options struct {
 	ProtocolVersion string
 	ExpertTools     bool
+	session         *agent.ContextSession
 }
 
 func Serve(input io.Reader, output io.Writer) error {
@@ -192,7 +193,7 @@ func tool(name, description string) map[string]any {
 
 func callTool(options Options, name string, args map[string]any) (string, error) {
 	if name == "task_context" {
-		return callTaskContextWithProtocol(args, options.ProtocolVersion)
+		return callTaskContextWithProtocol(args, options.ProtocolVersion, options.session)
 	}
 	if !options.ExpertTools {
 		return "", fmt.Errorf("unknown tool: %s", name)
@@ -255,10 +256,10 @@ func taskContextParameterInstruction() string {
 }
 
 func callTaskContext(args map[string]any) (string, error) {
-	return callTaskContextWithProtocol(args, "")
+	return callTaskContextWithProtocol(args, "", nil)
 }
 
-func callTaskContextWithProtocol(args map[string]any, protocol string) (string, error) {
+func callTaskContextWithProtocol(args map[string]any, protocol string, session *agent.ContextSession) (string, error) {
 	for name := range args {
 		switch name {
 		case "root", "query", "budget_tokens", "max_files", "previous_context_id", "mode":
@@ -310,7 +311,7 @@ func callTaskContextWithProtocol(args map[string]any, protocol string) (string, 
 			return "", fmt.Errorf("task_context mode must be audit or review")
 		}
 	}
-	pack, err := agent.BuildContext(agent.ContextRequest{
+	pack, err := session.BuildContext(agent.ContextRequest{
 		Mode:              mode,
 		ProtocolVersion:   protocol,
 		Root:              root,

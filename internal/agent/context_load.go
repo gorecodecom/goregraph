@@ -111,6 +111,17 @@ func loadContextIndex(request ContextRequest) (loadedContextIndex, error) {
 				readErr,
 			))
 		}
+		loaded := loadedContextIndex{
+			Path: candidate.Path, ScopeRoot: candidate.ScopeRoot, Workspace: candidate.Workspace,
+			Health: loadContextProjectionHealth(candidate.Path), ModulePurposes: cfg.ModulePurposes,
+		}
+		key, cacheable := request.indexCache.key(candidate.Path, loaded.Health, body)
+		if cacheable {
+			if cached, ok := request.indexCache.lookup(key); ok {
+				loaded.Index = cached
+				return loaded, nil
+			}
+		}
 		var index scan.AgentContextIndexRecord
 		if decodeErr := json.Unmarshal(body, &index); decodeErr != nil {
 			return loadedContextIndex{}, newContextIndexLoadError(ContextFallbackIndexStale, fmt.Errorf(
@@ -126,10 +137,10 @@ func loadContextIndex(request ContextRequest) (loadedContextIndex, error) {
 				validateErr,
 			))
 		}
-		loaded := loadedContextIndex{
-			Index: index, Path: candidate.Path, ScopeRoot: candidate.ScopeRoot, Workspace: candidate.Workspace,
-			Health: loadContextProjectionHealth(candidate.Path), ModulePurposes: cfg.ModulePurposes,
+		if cacheable {
+			request.indexCache.store(key, index)
 		}
+		loaded.Index = index
 		return loaded, nil
 	}
 
