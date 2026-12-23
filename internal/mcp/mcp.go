@@ -125,7 +125,7 @@ For review mode, separate one to eight evidence topics with semicolons and read 
 
 For change plans, inventory existing production, configuration, and test files with exact paths. Include task-relevant supplied and discovered identities, label unread references and distinguish references from change targets. Report the existing observable side effects of each relevant mutation and whether they change, verifying call-site and callee guard, skip and recipient rules. Verify assertions and state transitions before claiming coverage, authorization or rollback. For multi-write atomicity, require a test that injects failure between writes and verifies the earlier data was restored and later data stayed unchanged.`
 
-const taskContextRuntimeInstruction = "Optional watcher metadata describes observed operation and coverage independently of index health and source freshness. Missing metadata means unavailable. call_diagnostics describe unsupported static Go targets, without establishing call edges or runtime defects."
+const taskContextRuntimeInstruction = "Optional watcher metadata describes observed operation and coverage independently of index health and source freshness. Missing metadata means unavailable. call_diagnostics describe unsupported static Go targets, without establishing call edges or runtime defects. Optional scip_references are navigation hints only. They neither prove calls nor expand source permissions."
 
 func taskContextTool() map[string]any {
 	return map[string]any{

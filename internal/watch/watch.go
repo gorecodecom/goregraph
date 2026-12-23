@@ -19,6 +19,7 @@ import (
 
 	"github.com/gorecodecom/goregraph/internal/config"
 	"github.com/gorecodecom/goregraph/internal/scan"
+	"github.com/gorecodecom/goregraph/internal/scipauto"
 	"github.com/gorecodecom/goregraph/internal/version"
 )
 
@@ -781,6 +782,14 @@ func runWatcherWithSettler(ctx context.Context, root Root, update func(context.C
 	var failures int
 	var lastAttempt time.Duration
 	var failureLogged string
+	scipWorker := scipauto.Start(ctx, root.Path, func(project string) bool {
+		if !root.Workspace {
+			return coveragePathsEqual(root.Path, project)
+		}
+		covered, err := workspaceRegistryIncludesProject(root.Path, project)
+		return err == nil && covered
+	})
+	defer scipWorker.Close()
 	apply := func() (bool, error) {
 		if !ownsLock(root, token) {
 			return false, nil
@@ -894,6 +903,7 @@ func runWatcherWithSettler(ctx context.Context, root Root, update func(context.C
 		} else {
 			live.LastError = ""
 			live.LastSuccess = time.Now()
+			scipWorker.Notify()
 			retryAt = time.Time{}
 			failures = 0
 			if failing {

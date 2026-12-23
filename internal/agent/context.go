@@ -45,6 +45,7 @@ type ContextRequest struct {
 	ProtocolVersion   string `json:"protocol_version,omitempty"`
 	sourceSearchID    string
 	indexCache        *contextIndexCache
+	scip              *scipProvider
 }
 
 type ContextLocation struct {
@@ -195,6 +196,7 @@ type ContextPack struct {
 	RetryAnchors           []string                            `json:"retry_anchors,omitempty"`
 	VerificationRequests   []ContextVerificationRequest        `json:"verification_requests,omitempty"`
 	NavigationCandidates   []ContextNavigationCandidate        `json:"navigation_candidates,omitempty"`
+	SCIPReferences         []ContextSCIPReference              `json:"scip_references,omitempty"`
 	NextRead               *ReadSourceRequest                  `json:"next_read,omitempty"`
 
 	selectedSourceFactIDs []string
@@ -242,7 +244,11 @@ func buildContext(request ContextRequest) (ContextPack, error) {
 		return buildAuditContext(loaded, request)
 	}
 	if request.Mode == "review" {
-		return buildReviewContext(loaded, request)
+		pack, err := buildReviewContext(loaded, request)
+		if err != nil {
+			return pack, err
+		}
+		return attachAutomaticSCIP(pack, loaded, request)
 	}
 	loaded, err = scopeProductionIndex(loaded, request)
 	if err != nil {
@@ -267,7 +273,11 @@ func buildContext(request ContextRequest) (ContextPack, error) {
 	if err != nil {
 		return ContextPack{}, err
 	}
-	return attachContextNextRead(pack, loaded, request)
+	pack, err = attachContextNextRead(pack, loaded, request)
+	if err != nil {
+		return pack, err
+	}
+	return attachAutomaticSCIP(pack, loaded, request)
 }
 
 func buildProductionContext(loaded loadedContextIndex, request ContextRequest) (ContextPack, error) {
