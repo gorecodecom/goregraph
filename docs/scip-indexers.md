@@ -14,8 +14,13 @@ dependencies and compiler tools need to be available.
 Setup resolves an executable from absolute PATH entries outside the project.
 The discovered compiler-tool search directories are recorded during setup and
 rechecked on each invocation, so background workers can find the same tools.
-On Unix, the relevant executable and directories must lack group and other write
-permissions. On Windows, discovery currently supports native `.exe` launchers.
+On Unix, the executable must lack group and other write permissions. Directories
+must not be writable by everyone. A group-writable directory, such as Homebrew's
+`bin`, is accepted only if root or the current user owns it. Members of that
+group can replace programs there, so keep the group trusted. On macOS, `staff`
+usually includes every local account. Setup lists PATH directories skipped
+because of their permissions. Repeat `--enable-scip` after fixing them.
+On Windows, discovery currently supports native `.exe` launchers.
 The npm Windows command shim is unsupported. Users of unsupported launchers can
 generate a SCIP file with their indexer and use the explicit import command.
 

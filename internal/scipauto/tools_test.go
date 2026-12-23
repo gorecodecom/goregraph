@@ -152,3 +152,34 @@ func writeExecutable(t *testing.T, directory, name, contents string) string {
 	}
 	return resolved
 }
+
+func TestDirectoryPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permissions")
+	}
+	root, directory := t.TempDir(), t.TempDir()
+	writeMarker(t, root, "go.mod")
+	path := writeExecutable(t, directory, "scip-go", "#!/bin/sh\nexit 0\n")
+	directory = filepath.Dir(path)
+	t.Setenv("PATH", directory)
+	for _, test := range []struct {
+		directory, file os.FileMode
+		found, skipped  bool
+	}{
+		{0755, 0755, true, false},
+		{0775, 0755, true, false}, // Homebrew's bin directory
+		{0777, 0755, false, true},
+		{0757, 0755, false, true},
+		{0775, 0775, false, false},
+	} {
+		if err := errors.Join(os.Chmod(directory, test.directory), os.Chmod(path, test.file)); err != nil {
+			t.Fatal(err)
+		}
+		if found := Detect(root)[0].Path == path; found != test.found {
+			t.Errorf("%+v: found = %t", test, found)
+		}
+		if skipped := reflect.DeepEqual(SkippedDirectories(root), []string{directory}); skipped != test.skipped {
+			t.Errorf("%+v: skipped = %v", test, SkippedDirectories(root))
+		}
+	}
+}

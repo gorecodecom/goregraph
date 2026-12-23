@@ -88,6 +88,11 @@ func runSetup(args []string, out, diag io.Writer) int {
 			fmt.Fprintf(out, "%s found: %s\n", tool.Name, tool.Path)
 		}
 	}
+	if len(tools) > 0 {
+		for _, directory := range scipauto.SkippedDirectories(project.Path) {
+			fmt.Fprintf(out, "Skipped PATH directory (writable by other users, unavailable to indexers): %s\n", directory)
+		}
+	}
 	if enable {
 		fmt.Fprintln(out, "Authorizing installed indexers for this project. External builds can run scripts, change files and download dependencies.")
 		if err := scipauto.Enable(project.Path); err != nil {

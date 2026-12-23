@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -214,7 +215,7 @@ func searchDirectories(root, pathList string, pinned bool) []string {
 			continue
 		}
 		info, err := os.Stat(resolved)
-		if err != nil || !trustedToolMode(info.Mode()) {
+		if err != nil || !trustedToolDirectory(info) {
 			continue
 		}
 		seen[resolved] = true
@@ -249,7 +250,7 @@ func validateExecutable(root, path string) error {
 		return errors.New("SCIP indexer is unavailable or has unsafe file permissions; rerun setup")
 	}
 	parent, err := os.Stat(filepath.Dir(path))
-	if err != nil || !trustedToolMode(parent.Mode()) {
+	if err != nil || !trustedToolDirectory(parent) {
 		return errors.New("SCIP indexer directory has unsafe permissions")
 	}
 	if runtime.GOOS == "windows" {
@@ -264,6 +265,35 @@ func validateExecutable(root, path string) error {
 
 func trustedToolMode(mode os.FileMode) bool {
 	return runtime.GOOS == "windows" || mode.Perm()&0022 == 0
+}
+
+// trustedToolDirectory also accepts a group-writable directory owned by root or
+// the current user. Homebrew installs its bin directory that way.
+func trustedToolDirectory(info os.FileInfo) bool {
+	return trustedToolMode(info.Mode()) || info.Mode().Perm()&0002 == 0 && trustedOwner(info)
+}
+
+// SkippedDirectories lists PATH directories outside the project that indexers
+// cannot use because their permissions let other users replace programs.
+func SkippedDirectories(root string) []string {
+	root, err := canonicalDirectory(root)
+	if err != nil {
+		return nil
+	}
+	var skipped []string
+	for _, directory := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(directory) {
+			continue
+		}
+		resolved, err := canonicalDirectory(directory)
+		if err != nil || within(root, resolved) || slices.Contains(skipped, resolved) {
+			continue
+		}
+		if info, err := os.Stat(resolved); err == nil && !trustedToolDirectory(info) {
+			skipped = append(skipped, resolved)
+		}
+	}
+	return skipped
 }
 
 func toolEnvironment(root string, tool Tool) []string {
