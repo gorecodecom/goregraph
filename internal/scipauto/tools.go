@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 )
@@ -204,6 +203,7 @@ func within(root, path string) bool {
 }
 
 func searchDirectories(root, pathList string, pinned bool) []string {
+	boundary := projectBoundary(root)
 	var dirs []string
 	seen := map[string]bool{}
 	for _, directory := range filepath.SplitList(pathList) {
@@ -211,11 +211,7 @@ func searchDirectories(root, pathList string, pinned bool) []string {
 			continue
 		}
 		resolved, err := canonicalDirectory(directory)
-		if err != nil || (pinned && resolved != directory) || within(root, resolved) || seen[resolved] {
-			continue
-		}
-		info, err := os.Stat(resolved)
-		if err != nil || !trustedToolDirectory(info) {
+		if err != nil || (pinned && resolved != directory) || within(boundary, resolved) || seen[resolved] || !trustedToolDirectory(resolved) {
 			continue
 		}
 		seen[resolved] = true
@@ -238,20 +234,19 @@ func findExecutable(root, name string, dirs []string) string {
 }
 
 func validateExecutable(root, path string) error {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || within(root, path) {
-		return errors.New("SCIP indexer must be an absolute executable outside the project")
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || within(projectBoundary(root), path) {
+		return errors.New("SCIP indexer must be an absolute executable outside the project and its repository")
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil || resolved != path {
 		return errors.New("SCIP indexer path changed or is unavailable; rerun setup")
 	}
 	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || !trustedToolMode(info.Mode()) {
-		return errors.New("SCIP indexer is unavailable or has unsafe file permissions; rerun setup")
+	if err != nil || !info.Mode().IsRegular() || !trustedToolFile(info) {
+		return errors.New("SCIP indexer is unavailable or has an unsafe owner or permissions; rerun setup")
 	}
-	parent, err := os.Stat(filepath.Dir(path))
-	if err != nil || !trustedToolDirectory(parent) {
-		return errors.New("SCIP indexer directory has unsafe permissions")
+	if !trustedToolDirectory(filepath.Dir(path)) {
+		return errors.New("SCIP indexer directory has an unsafe owner or permissions")
 	}
 	if runtime.GOOS == "windows" {
 		if !strings.EqualFold(filepath.Ext(path), ".exe") {
@@ -263,34 +258,90 @@ func validateExecutable(root, path string) error {
 	return nil
 }
 
-func trustedToolMode(mode os.FileMode) bool {
-	return runtime.GOOS == "windows" || mode.Perm()&0022 == 0
+// projectBoundary returns the outermost enclosing Git repository or GoreGraph
+// workspace of root, or root itself. Programs below it belong to the code being
+// indexed. A repository that contains the home directory, such as one for
+// dotfiles, is not a boundary because installed tools live there.
+func projectBoundary(root string) string {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		home, err = canonicalDirectory(home)
+	}
+	boundary := root
+	for directory := root; ; directory = filepath.Dir(directory) {
+		if err == nil && within(directory, home) {
+			return boundary
+		}
+		for _, marker := range []string{".git", ".goregraph-workspace", ".goregraph-workspace.yml"} {
+			if _, statErr := os.Lstat(filepath.Join(directory, marker)); statErr == nil {
+				boundary = directory
+			}
+		}
+		if filepath.Dir(directory) == directory {
+			return boundary
+		}
+	}
 }
 
-// trustedToolDirectory also accepts a group-writable directory owned by root or
-// the current user. Homebrew installs its bin directory that way.
-func trustedToolDirectory(info os.FileInfo) bool {
-	return trustedToolMode(info.Mode()) || info.Mode().Perm()&0002 == 0 && trustedOwner(info)
+// trustedToolFile accepts a program that only root or the current user can
+// change. Windows access control lists are not evaluated.
+func trustedToolFile(info os.FileInfo) bool {
+	return runtime.GOOS == "windows" || info.Mode().Perm()&0022 == 0 && trustedOwner(info)
 }
 
-// SkippedDirectories lists PATH directories outside the project that indexers
-// cannot use because their permissions let other users replace programs.
-func SkippedDirectories(root string) []string {
+// trustedToolDirectory reports whether only root, the current user or the
+// directory's own group can replace programs in it. Group write access is
+// accepted because Homebrew installs its bin directory that way. Every parent
+// needs a trusted owner too, and may be writable by everyone only with the
+// sticky bit, which stops others from replacing entries they do not own.
+func trustedToolDirectory(directory string) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	for current := directory; ; current = filepath.Dir(current) {
+		info, err := os.Stat(current)
+		if err != nil || !trustedDirectoryInfo(info, current != directory) || ownershipIgnored(current) {
+			return false
+		}
+		if filepath.Dir(current) == current {
+			return true
+		}
+	}
+}
+
+func trustedDirectoryInfo(info os.FileInfo, parent bool) bool {
+	return trustedOwner(info) &&
+		(info.Mode().Perm()&0002 == 0 || parent && info.Mode()&os.ModeSticky != 0)
+}
+
+// SkippedDirectory is a PATH entry that indexers cannot use.
+type SkippedDirectory struct {
+	Path   string
+	Reason string
+}
+
+// SkippedDirectories lists existing PATH directories that indexers cannot use.
+func SkippedDirectories(root string) []SkippedDirectory {
 	root, err := canonicalDirectory(root)
 	if err != nil {
 		return nil
 	}
-	var skipped []string
+	boundary := projectBoundary(root)
+	var skipped []SkippedDirectory
+	seen := map[string]bool{}
 	for _, directory := range filepath.SplitList(os.Getenv("PATH")) {
 		if !filepath.IsAbs(directory) {
 			continue
 		}
 		resolved, err := canonicalDirectory(directory)
-		if err != nil || within(root, resolved) || slices.Contains(skipped, resolved) {
+		if err != nil || seen[resolved] {
 			continue
 		}
-		if info, err := os.Stat(resolved); err == nil && !trustedToolDirectory(info) {
-			skipped = append(skipped, resolved)
+		seen[resolved] = true
+		if within(boundary, resolved) {
+			skipped = append(skipped, SkippedDirectory{resolved, "inside the project or its repository"})
+		} else if !trustedToolDirectory(resolved) {
+			skipped = append(skipped, SkippedDirectory{resolved, "unsafe owner or permissions on it or a parent"})
 		}
 	}
 	return skipped

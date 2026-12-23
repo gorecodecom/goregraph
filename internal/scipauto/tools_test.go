@@ -178,8 +178,43 @@ func TestDirectoryPermissions(t *testing.T) {
 		if found := Detect(root)[0].Path == path; found != test.found {
 			t.Errorf("%+v: found = %t", test, found)
 		}
-		if skipped := reflect.DeepEqual(SkippedDirectories(root), []string{directory}); skipped != test.skipped {
+		if skipped := reflect.DeepEqual(SkippedDirectories(root), []SkippedDirectory{{directory, "unsafe owner or permissions on it or a parent"}}); skipped != test.skipped {
 			t.Errorf("%+v: skipped = %v", test, SkippedDirectories(root))
 		}
+	}
+}
+
+func TestToolsOfTheEnclosingRepositoryAreRejected(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	repository := filepath.Join(home, "repository")
+	project, tools := filepath.Join(repository, "service"), filepath.Join(repository, "tools")
+	for _, directory := range []string{project, tools} {
+		if err := os.MkdirAll(directory, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMarker(t, project, "go.mod")
+	name := "scip-go"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := writeExecutable(t, tools, name, "")
+	t.Setenv("PATH", tools)
+	if got := Detect(project)[0].Path; got != path {
+		t.Fatalf("tool outside a repository = %q, want %q", got, path)
+	}
+	// A repository around the home directory does not make installed tools project code.
+	writeMarker(t, home, ".git")
+	if got := Detect(project)[0].Path; got != path {
+		t.Fatalf("tool below a home repository = %q, want %q", got, path)
+	}
+	writeMarker(t, repository, ".git")
+	if got := Detect(project)[0].Path; got != "" {
+		t.Fatalf("accepted a tool from the project's repository: %q", got)
+	}
+	if skipped := SkippedDirectories(project); len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "repository") {
+		t.Fatalf("skipped = %+v", skipped)
 	}
 }

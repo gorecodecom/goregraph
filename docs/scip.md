@@ -14,7 +14,8 @@ After reviewing the project and tools, run this once as the local user:
 goregraph setup . --enable-scip --watch
 ```
 
-Only use trusted checkouts. This grants the selected programs permission to
+The command lists the detected programs and asks for confirmation. Scripts can
+add `--yes`. Only use trusted checkouts. This grants the selected programs permission to
 process future changes in that directory, including branch changes. Indexers
 can run project scripts, change build products, inherit your environment and
 download dependencies. Keep untrusted code in a separate checkout. The command
@@ -25,7 +26,8 @@ since earlier builds can also report version 1.4.5.
 
 The grant pins the detected executables and search directories in the user's
 GoreGraph configuration directory under `scip/`. It binds to the canonical
-project path and directory identity. A project setting cannot opt in. Repeat
+project path and directory identity, including the creation time where the
+platform reports it. A project setting cannot opt in. Repeat
 the command after installing another indexer or moving it. Approvals apply to
 individual project roots. No neighboring project is automatically approved.
 
@@ -41,9 +43,11 @@ Use the [plugin](agent-plugins.md) or your existing MCP registration once.
 The worker checks for new approvals in the background and receives normal
 watcher update notifications. One worker runs tools sequentially. Unchanged
 inputs reuse cached references. Failures back off for five minutes for the
-same inputs. If inputs change during indexing, the worker retries once right
-away, then waits five minutes, doubling up to one hour. An indexer that rewrites
-project files on every run therefore stays `stale`. The normal static graph remains available during that time.
+same inputs. If inputs change during a run, the worker retries once right away,
+then waits one minute, doubling up to one hour. A later edit starts a new
+run after at most one minute. An indexer that rewrites project files on every run therefore
+stays `stale` or `failed`. The normal static graph remains available during that
+time.
 
 Run `goregraph setup .` to see live status or check the last
 [dashboard snapshot](scip-dashboard.md). Adaptive local MCP context can add

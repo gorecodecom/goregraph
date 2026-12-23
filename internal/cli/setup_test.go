@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,7 +47,20 @@ func TestSetupPreviewAndLocalConsent(t *testing.T) {
 		t.Fatalf("missing advice for available indexer: %s", preview)
 	}
 	check(2, "Usage:", "--disable-scip", "--enable-scip")
-	check(0, "Automatic SCIP: pending", "--enable-scip")
+	check(2, "Usage:", "--yes")
+	check(1, "SCIP not approved", "--enable-scip")
+	answer := func(reply string) int {
+		return runSetup([]string{root, "--enable-scip"}, strings.NewReader(reply), io.Discard, io.Discard)
+	}
+	if code := answer("n\n"); code != 1 || scipauto.Inspect(root).State != "disabled" {
+		t.Fatalf("declined approval was stored: %d", code)
+	}
+	if code := answer("y\n"); code != 0 || scipauto.Inspect(root).State != "pending" {
+		t.Fatalf("confirmed approval was not stored: %d", code)
+	}
+	check(1, "existing SCIP approval is unchanged", "--enable-scip")
+	check(0, "Automatic SCIP disabled", "--disable-scip")
+	check(0, "Automatic SCIP: pending", "--enable-scip", "--yes")
 	check(0, "Automatic SCIP disabled", "--disable-scip")
 	check(1, "no SCIP approval found", "--disable-scip")
 	if scipauto.Inspect(root).State != "disabled" {

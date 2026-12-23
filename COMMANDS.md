@@ -334,7 +334,8 @@ with `goregraph setup --help`. Earlier builds can also report 1.4.5.
 | Option | Effect |
 | --- | --- |
 | `--watch` | Reuse a project or workspace watcher, or start one with the usual login prompt. |
-| `--enable-scip` | Approve the detected installed indexers for this directory and future edits. Combine with `--watch` for automatic refresh. |
+| `--enable-scip` | Approve the detected installed indexers for this directory and future edits, after a confirmation. Combine with `--watch` for automatic refresh. |
+| `--yes` | Confirm `--enable-scip` without a prompt, for scripts. |
 | `--disable-scip` | Revoke approval and leave the watcher unchanged. Use this flag alone. |
 
 Install any desired [indexer](docs/scip-indexers.md) separately. Only approve

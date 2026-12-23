@@ -81,7 +81,7 @@ func Run(args []string, stdout, stderr io.Writer) (code int) {
 	case "affected":
 		return runAffected(args[1:], stdout, stderr)
 	case "setup":
-		return runSetup(args[1:], stdout, stderr)
+		return runSetup(args[1:], os.Stdin, stdout, stderr)
 	case "team":
 		return runTeam(args[1:], os.Stdin, stdout, stderr)
 	case "read":

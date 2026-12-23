@@ -131,8 +131,9 @@ func writeJSON(path string, value any) error {
 	return os.Rename(f.Name(), path)
 }
 
-// Enable records only tools actually present at the time of the user's opt-in.
-func Enable(root string) error {
+// Enable approves the tools that Detect returned and the user has confirmed. It
+// refuses if detection now gives another result, so nothing unseen is approved.
+func Enable(root string, confirmed []Tool) error {
 	root, err := projectRoot(root)
 	if err != nil {
 		return err
@@ -150,7 +151,11 @@ func Enable(root string) error {
 		return err
 	}
 	g := grant{Root: root, Identity: identity, ID: hex.EncodeToString(nonce[:])}
-	for _, t := range Detect(root) {
+	detected := Detect(root)
+	if !sameTools(detected, confirmed) {
+		return errors.New("detected indexers changed during setup, repeat the command")
+	}
+	for _, t := range detected {
 		if t.Path != "" {
 			g.Tools = append(g.Tools, t)
 		}

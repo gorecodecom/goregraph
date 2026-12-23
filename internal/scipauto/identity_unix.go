@@ -12,5 +12,7 @@ func directoryIdentity(root string) (string, error) {
 	if err := syscall.Stat(root, &stat); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%d:%d", stat.Dev, stat.Ino), nil
+	// Filesystems reuse inode numbers, so the creation time tells a new directory
+	// at the same path from the approved one where the platform reports it.
+	return fmt.Sprintf("%d:%d:%s", stat.Dev, stat.Ino, birthTime(root, &stat)), nil
 }

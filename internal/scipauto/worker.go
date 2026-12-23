@@ -71,10 +71,12 @@ func (w *Worker) Close() {
 
 const (
 	failureBackoff      = 5 * time.Minute
+	minUnsettledBackoff = time.Minute
 	maxUnsettledBackoff = time.Hour
 )
 
-// unsettledBackoff delays another run after inputs changed during indexing. The
+// unsettledBackoff delays another run after inputs changed during indexing and
+// not again since. Later changes shorten the wait to minUnsettledBackoff. The
 // first retry is immediate, since an ordinary edit or a one-time generated file
 // settles. Later ones slow down, so an indexer that rewrites project files on
 // every run cannot keep building without end.
@@ -82,7 +84,7 @@ func unsettledBackoff(runs int) time.Duration {
 	if runs < 2 {
 		return 0
 	}
-	delay := failureBackoff
+	delay := minUnsettledBackoff
 	for i := 2; i < runs && delay < maxUnsettledBackoff; i++ {
 		delay *= 2
 	}
@@ -103,22 +105,27 @@ func refresh(ctx context.Context, g grant, run runner) {
 		return writeJSON(filepath.Join(g.dir(), "status.json"), r)
 	}
 	if err != nil {
-		_ = save(result{State: "failed", Reason: "cannot verify project inputs"})
+		_ = save(result{State: "failed", Reason: "cannot verify project inputs", Unsettled: prev.Unsettled})
 		return
 	}
 	elapsed := time.Since(time.Unix(prev.Updated, 0))
-	if prev.State == "stale" && elapsed < unsettledBackoff(prev.Unsettled) {
-		return
-	}
 	if start == prev.Digest {
 		if prev.State == "ready" {
 			if _, sum := cacheData(g); sum != "" && sum == prev.Cache {
 				return
 			}
 		}
-		if (prev.State == "failed" || prev.State == "missing") && elapsed < failureBackoff {
-			return
-		}
+	}
+	wait := unsettledBackoff(prev.Unsettled)
+	if start != prev.Digest {
+		// Something may keep rewriting inputs, so even new changes wait briefly
+		// once repeated runs did not settle.
+		wait = min(wait, minUnsettledBackoff)
+	} else if prev.Unsettled == 0 && (prev.State == "failed" || prev.State == "missing") {
+		wait = failureBackoff
+	}
+	if elapsed < wait {
+		return
 	}
 	// Recheck authorization before every external command and before publication.
 	authorized := func() bool {
@@ -128,13 +135,22 @@ func refresh(ctx context.Context, g grant, run runner) {
 	if !authorized() || save(result{State: "running", Unsettled: prev.Unsettled}) != nil {
 		return
 	}
-	// A failed tool may have changed inputs itself. Recording the state it left
-	// keeps the failure backoff effective for the next check.
-	toolFailed := func(reason string) {
-		if after, err := fingerprint(g.Root); err == nil {
+	// Inputs can change during a run through a user's edit or through the tool
+	// itself. Recording the inputs left behind and counting such runs retries
+	// after an edit without letting a tool that changes files trigger itself.
+	unsettled := func() int {
+		after, err := fingerprint(g.Root)
+		if err == nil && after == start {
+			return 0
+		}
+		if err == nil {
 			start = after
 		}
-		_ = save(result{State: "failed", Reason: reason})
+		return prev.Unsettled + 1
+	}
+	stop := func(state, reason string) {
+		runs := unsettled()
+		_ = save(result{State: state, Reason: reason, Unsettled: runs})
 	}
 	work, err := os.MkdirTemp(g.dir(), ".attempt-")
 	if err != nil {
@@ -149,23 +165,23 @@ func refresh(ctx context.Context, g grant, run runner) {
 			return
 		}
 		if _, err := os.Stat(tool.Path); err != nil {
-			_ = save(result{State: "missing", Reason: tool.Name + " unavailable, repeat setup"})
+			stop("missing", tool.Name+" unavailable, repeat setup")
 			return
 		}
 		out := filepath.Join(work, fmt.Sprintf("index-%d.scip", i))
 		if err := runApproved(ctx, g, tool, out, run); err != nil {
-			toolFailed(tool.Name + " did not finish, check the project toolchain")
+			stop("failed", tool.Name+" did not finish, check the project toolchain")
 			return
 		}
 		links, err := readArtifact(out)
 		if err != nil {
-			toolFailed(tool.Name + " returned an invalid SCIP index")
+			stop("failed", tool.Name+" returned an invalid SCIP index")
 			return
 		}
 		for _, ref := range links {
 			size += int64(len(ref.Symbol) + len(ref.ReferencePath) + len(ref.DefinitionPath) + 128)
 			if size > maxCacheBytes {
-				_ = save(result{State: "failed", Reason: "reference cache exceeds the size limit"})
+				stop("failed", "reference cache exceeds the size limit")
 				return
 			}
 		}
@@ -174,13 +190,12 @@ func refresh(ctx context.Context, g grant, run runner) {
 	if !authorized() {
 		return
 	}
-	end, err := fingerprint(g.Root)
-	if err != nil || start != end {
+	if runs := unsettled(); runs > 0 {
 		reason := "project changed during indexing"
-		if prev.Unsettled > 0 {
+		if runs > 1 {
 			reason = "project changed during repeated indexing, retrying less often, check whether the indexer rewrites project files"
 		}
-		_ = save(result{State: "stale", Reason: reason, Unsettled: prev.Unsettled + 1})
+		_ = save(result{State: "stale", Reason: reason, Unsettled: runs})
 		return
 	}
 	path := filepath.Join(g.dir(), "references.json")

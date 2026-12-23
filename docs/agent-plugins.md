@@ -14,7 +14,7 @@ The setup skill checks the local CLI and explains the one-time authorization
 for [automatic SCIP](scip.md). If MCP already works, keep the current
 registration and run `goregraph setup .` directly. No plugin is required.
 
-- Install GoreGraph 1.4.4 or newer and make `goregraph` available on the agent
+- Install GoreGraph 1.4.5 or newer and make `goregraph` available on the agent
   client's executable search path. For automatic SCIP, verify that
   `goregraph setup --help` works. Earlier builds can also report 1.4.5.
   Supervised watchers adopt a replacement at the same path automatically.

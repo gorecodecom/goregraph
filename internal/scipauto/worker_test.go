@@ -2,7 +2,9 @@ package scipauto
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,7 +44,7 @@ func fixture(t *testing.T) (string, grant) {
 	if s := Inspect(root); s.State != "disabled" {
 		t.Fatal(s)
 	}
-	if err := Enable(root); err != nil {
+	if err := Enable(root, Detect(root)); err != nil {
 		t.Fatal(err)
 	}
 	g, ok := approved(root)
@@ -170,7 +172,7 @@ func TestAutomaticSCIPRevocationAndFailures(t *testing.T) {
 	if s := Inspect(root); s.State != "disabled" {
 		t.Fatal(s)
 	}
-	if err := Enable(root); err != nil {
+	if err := Enable(root, Detect(root)); err != nil {
 		t.Fatal(err)
 	}
 	if current, ok := approved(root); !ok || current.ID == g.ID || Inspect(root).State != "pending" {
@@ -258,15 +260,12 @@ func TestAutomaticSCIPBacksOffWhenIndexerChangesInputs(t *testing.T) {
 		for range 10 {
 			refresh(context.Background(), g, run)
 		}
-		want := 2
-		if fails {
-			want = 1
-		}
+		const want = 2 // the first run and one immediate retry
 		if calls != want {
 			t.Fatalf("fails=%t: %d runs without waiting, want %d", fails, calls, want)
 		}
 		r := latest(g)
-		r.Updated -= int64((failureBackoff + time.Minute) / time.Second)
+		r.Updated -= int64(2 * minUnsettledBackoff / time.Second)
 		if err := writeJSON(filepath.Join(g.dir(), "status.json"), r); err != nil {
 			t.Fatal(err)
 		}
@@ -278,7 +277,7 @@ func TestAutomaticSCIPBacksOffWhenIndexerChangesInputs(t *testing.T) {
 }
 
 func TestUnsettledBackoffGrowsToLimit(t *testing.T) {
-	for runs, want := range map[int]time.Duration{0: 0, 1: 0, 2: 5 * time.Minute, 3: 10 * time.Minute, 5: 40 * time.Minute, 6: time.Hour, 1000: time.Hour} {
+	for runs, want := range map[int]time.Duration{0: 0, 1: 0, 2: time.Minute, 3: 2 * time.Minute, 7: 32 * time.Minute, 8: time.Hour, 1000: time.Hour} {
 		if got := unsettledBackoff(runs); got != want {
 			t.Errorf("%d runs: %s, want %s", runs, got, want)
 		}
@@ -307,4 +306,70 @@ func TestAutomaticSCIPRevocationNeedsMatchingApproval(t *testing.T) {
 	if _, ok := approved(root); ok {
 		t.Fatal("grant survived revocation through another spelling")
 	}
+}
+
+func TestAutomaticSCIPRetriesEditSavedDuringFailedRun(t *testing.T) {
+	root, g := fixture(t)
+	calls := 0
+	refresh(context.Background(), g, func(context.Context, string, Tool, string) error {
+		calls++
+		put(t, filepath.Join(root, "main.go"), []byte("package fixed"))
+		return errors.New("build failed")
+	})
+	refresh(context.Background(), g, func(_ context.Context, _ string, _ Tool, out string) error {
+		calls++
+		put(t, out, artifact())
+		return nil
+	})
+	if s := Inspect(root); calls != 2 || s.State != "ready" {
+		t.Fatalf("the edit was not indexed right away: %d runs, %+v", calls, s)
+	}
+}
+
+func TestAutomaticSCIPSlowsDownWhileInputsKeepChanging(t *testing.T) {
+	root, g := fixture(t)
+	calls, version := 0, 0
+	edit := func() {
+		version++
+		put(t, filepath.Join(root, "main.go"), []byte(fmt.Sprintf("package v%d", version)))
+	}
+	index := func(_ context.Context, _ string, _ Tool, out string) error {
+		calls++
+		edit()
+		put(t, out, artifact())
+		return nil
+	}
+	for range 5 {
+		refresh(context.Background(), g, index)
+		edit() // another process rewrites inputs between the runs too
+	}
+	if calls != 2 {
+		t.Fatalf("%d runs in a row, want the first and one immediate retry", calls)
+	}
+	r := latest(g)
+	r.Unsettled = 10
+	r.Updated -= int64(2 * minUnsettledBackoff / time.Second)
+	put(t, filepath.Join(g.dir(), "status.json"), mustJSON(t, r))
+	if refresh(context.Background(), g, index); calls != 3 {
+		t.Fatalf("a new edit had to wait longer than %s", minUnsettledBackoff)
+	}
+}
+
+func TestEnableRefusesToolsTheUserHasNotSeen(t *testing.T) {
+	root, _ := fixture(t)
+	if err := Disable(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := Enable(root, nil); err == nil || Inspect(root).State != "disabled" {
+		t.Fatalf("approved an unseen indexer: %v", err)
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

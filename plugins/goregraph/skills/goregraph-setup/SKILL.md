@@ -18,7 +18,7 @@ investigating repository code. Never register the same MCP server twice.
    `goregraph setup . --enable-scip --watch`. Explain that this authorizes
    future external builds, which can run scripts, change files and fetch
    dependencies. It reuses existing watcher coverage or starts a watcher.
-   Never run this command for the user. Leave installation, grants, watcher
+   It asks for confirmation. Never run this command or add `--yes` for the user. Leave installation, grants, watcher
    and autostart changes to the operator.
 4. Verify with `goregraph setup .` and `goregraph watch status .`.
    Confirm readiness only when reported. Static context works without SCIP.

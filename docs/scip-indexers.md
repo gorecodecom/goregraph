@@ -11,15 +11,24 @@ dependencies and compiler tools need to be available.
 | Java / Kotlin | `pom.xml`, Gradle build or settings files | [SCIP Java installation](https://github.com/scip-code/scip-java/blob/main/docs/getting-started.md#install-scip-java) |
 | C# / Visual Basic | A root-level `.sln`, `.slnx`, `.csproj` or `.vbproj` | `dotnet tool install --global scip-dotnet` |
 
-Setup resolves an executable from absolute PATH entries outside the project.
+Setup resolves an executable from absolute PATH entries outside the project and
+outside the Git repository or GoreGraph workspace that contains it. A repository
+that includes your home directory, such as one for dotfiles, does not count.
 The discovered compiler-tool search directories are recorded during setup and
 rechecked on each invocation, so background workers can find the same tools.
-On Unix, the executable must lack group and other write permissions. Directories
-must not be writable by everyone. A group-writable directory, such as Homebrew's
-`bin`, is accepted only if root or the current user owns it. Members of that
-group can replace programs there, so keep the group trusted. On macOS, `staff`
-usually includes every local account. Setup lists PATH directories skipped
-because of their permissions. Repeat `--enable-scip` after fixing them.
+On Unix, root or the current user must own the executable, its directory and
+every parent directory. The executable must lack group and other write
+permissions. Directories must not be writable by everyone, except for parents
+with the sticky bit such as `/tmp`. Tools installed by another account, for
+example a Homebrew owned by a different user, are therefore skipped.
+Group-writable directories, such as Homebrew's `bin`, are accepted, also as
+parents. Members of
+that group can replace programs there, so keep the group trusted. On macOS,
+`staff` usually includes every local account. Setup lists skipped PATH
+directories with the reason. Repeat `--enable-scip` after fixing them.
+On macOS, volumes that ignore ownership, the default for many external drives,
+are skipped because the owner cannot be verified there. Access control lists
+are not evaluated on any platform.
 On Windows, discovery currently supports native `.exe` launchers.
 The npm Windows command shim is unsupported. Users of unsupported launchers can
 generate a SCIP file with their indexer and use the explicit import command.

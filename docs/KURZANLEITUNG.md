@@ -43,6 +43,7 @@ Die Freigabe gilt auch für spätere Änderungen und Branchwechsel in diesem Ord
 goregraph setup . --enable-scip --watch
 ```
 
+Bestätige die Rückfrage mit `y`.
 Das nutzt einen vorhandenen Watcher oder startet einen. Die Freigabe gilt
 nur für dieses Projekt. Nach Änderungen aktualisiert der Watcher die Verweise
 automatisch. Du musst keine SCIP-Datei erzeugen oder importieren.
