@@ -55,7 +55,7 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 		return report, fmt.Errorf("scan root %q is not a directory", root)
 	}
 	output := filepath.Clean(filepath.Join(resolved, cfg.OutputDir))
-	unity := workspaceRegularFileExists(filepath.Join(resolved, "ProjectSettings", "ProjectVersion.txt")) && workspaceRegularFileExists(filepath.Join(resolved, "Packages", "manifest.json"))
+	unity := unityProjectRoot(resolved)
 	digest := sha256.New()
 	// The digest covers the built-in volatile file rules so a change of those
 	// rules rebuilds existing indexes once.
@@ -93,7 +93,11 @@ func walkProjectFiles(ctx context.Context, root string, cfg config.Config, initi
 			rel := filepath.ToSlash(filepath.Join(relative, entry.Name()))
 			path := filepath.Join(directory, entry.Name())
 			report.Visited++
-			if filepath.Clean(path) == output || generatedScratchName(entry.Name()) || unity && entry.IsDir() && relative == "" && unityGeneratedDirectory(entry.Name()) {
+			// A workspace contract walk starts above the Unity projects. Check
+			// the immediate parent before entering a potentially huge cache.
+			generated := entry.IsDir() && unityGeneratedDirectory(entry.Name()) &&
+				((relative == "" && unity) || (relative != "" && include != nil && unityProjectRoot(directory)))
+			if filepath.Clean(path) == output || generatedScratchName(entry.Name()) || generated {
 				report.Skipped["generated_output"]++
 				if entry.IsDir() {
 					report.SkippedDirectories++
@@ -209,6 +213,11 @@ func volatileFile(name, relative string, isDir, unity bool) bool {
 		(strings.HasSuffix(name, ".unity") || strings.HasSuffix(name, ".unity.meta"))
 }
 
+func unityProjectRoot(root string) bool {
+	return workspaceRegularFileExists(filepath.Join(root, "ProjectSettings", "ProjectVersion.txt")) &&
+		workspaceRegularFileExists(filepath.Join(root, "Packages", "manifest.json"))
+}
+
 func unityGeneratedDirectory(name string) bool {
 	switch strings.ToLower(name) {
 	case "library", "temp", "obj", "logs", "usersettings":
@@ -277,7 +286,7 @@ func projectFileRecord(ctx context.Context, root string, file WalkedFile) (FileR
 		return FileRecord{}, false, fmt.Errorf("read %s: %w", file.Path, err)
 	}
 	if int64(len(body)) != file.Size {
-		return FileRecord{}, false, fmt.Errorf("source changed during snapshot: %s", file.Path)
+		return FileRecord{}, false, fmt.Errorf("%w during snapshot: %s", ErrSourceChanged, file.Path)
 	}
 	if isBinary(body) && detectLanguage(file.Path) != "unity" {
 		return FileRecord{}, false, nil

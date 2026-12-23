@@ -8736,9 +8736,10 @@ func TestContextSourceConcernCandidateGrowthIsSubquadratic(t *testing.T) {
 	if raceDetectorEnabled {
 		t.Skip("timing threshold is not valid under race instrumentation")
 	}
-	small := benchmarkContextSourceConcernCandidates(240)
-	large := benchmarkContextSourceConcernCandidates(480)
-	growth := float64(large.NsPerOp()) / float64(small.NsPerOp())
+	growth, small, large := benchmarkGrowth(3.25,
+		func() testing.BenchmarkResult { return benchmarkContextSourceConcernCandidates(240) },
+		func() testing.BenchmarkResult { return benchmarkContextSourceConcernCandidates(480) },
+	)
 	t.Logf(
 		"context source candidate growth: %.2fx (small=%s large=%s)",
 		growth,
@@ -8753,6 +8754,24 @@ func TestContextSourceConcernCandidateGrowthIsSubquadratic(t *testing.T) {
 			large,
 		)
 	}
+}
+
+// benchmarkGrowth reports how much slower large runs than small. Two timings
+// taken one after the other can be skewed against each other by machine load,
+// so a ratio at or above limit is measured again, keeping the fastest result
+// per size. A real complexity regression survives the repeats.
+func benchmarkGrowth(limit float64, small, large func() testing.BenchmarkResult) (float64, testing.BenchmarkResult, testing.BenchmarkResult) {
+	fastSmall, fastLarge := small(), large()
+	growth := func() float64 { return float64(fastLarge.NsPerOp()) / float64(fastSmall.NsPerOp()) }
+	for attempt := 0; attempt < 2 && growth() >= limit; attempt++ {
+		if next := small(); next.NsPerOp() < fastSmall.NsPerOp() {
+			fastSmall = next
+		}
+		if next := large(); next.NsPerOp() < fastLarge.NsPerOp() {
+			fastLarge = next
+		}
+	}
+	return growth(), fastSmall, fastLarge
 }
 
 func benchmarkContextSourceConcernCandidates(size int) testing.BenchmarkResult {
@@ -8908,9 +8927,10 @@ func TestContextSourceRenderOptionIndexGrowthStaysBounded(t *testing.T) {
 	if raceDetectorEnabled {
 		t.Skip("timing threshold is not valid under race instrumentation")
 	}
-	small := benchmarkContextSourceRenderOptions(t, 128, 300)
-	large := benchmarkContextSourceRenderOptions(t, 128, 1200)
-	growth := float64(large.NsPerOp()) / float64(small.NsPerOp())
+	growth, small, large := benchmarkGrowth(3,
+		func() testing.BenchmarkResult { return benchmarkContextSourceRenderOptions(t, 128, 300) },
+		func() testing.BenchmarkResult { return benchmarkContextSourceRenderOptions(t, 128, 1200) },
+	)
 	t.Logf(
 		"context source render option index growth: %.2fx (small=%s large=%s)",
 		growth,

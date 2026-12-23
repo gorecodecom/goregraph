@@ -1,0 +1,1 @@
+Warum verwirft `FitsBudget` manchmal kurze UTF-8-Texte?

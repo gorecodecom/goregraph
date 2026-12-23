@@ -1,0 +1,1 @@
+How does the current `IndexReady` check readiness after a Unity update?

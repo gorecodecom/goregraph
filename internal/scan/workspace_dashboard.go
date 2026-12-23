@@ -23,6 +23,7 @@ type workspaceDashboardArtifacts struct {
 }
 
 type workspaceDashboardPayload struct {
+	SCIP            map[string]dashboardSCIPStatus    `json:"scip,omitempty"`
 	Tooling         map[string]DashboardToolingRecord `json:"tooling,omitempty"`
 	Results         map[string]testresults.Record     `json:"results,omitempty"`
 	Graph           WorkspaceGraphRecord              `json:"graph"`
@@ -152,6 +153,7 @@ func newWorkspaceDashboardPayload(graph WorkspaceGraphRecord, serviceMap Workspa
 	if len(results) > 0 {
 		payload.Results = results
 	}
+	payload.SCIP = workspaceDashboardSCIP(graph)
 	return payload
 }
 

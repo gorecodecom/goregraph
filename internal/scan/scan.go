@@ -24,6 +24,9 @@ const (
 	SchemaVersion = 3
 )
 
+// ErrSourceChanged identifies a transient input race, not a failed output write.
+var ErrSourceChanged = errors.New("source inputs changed")
+
 var IndexGeneratedFiles = []string{
 	"tooling.json",
 	"freshness.json",
@@ -207,7 +210,7 @@ func RunBuildWithOptions(ctx context.Context, root string, cfg config.Config, ta
 		return Result{}, err
 	}
 	if index.BuildIdentity.SourceFingerprint != sourceFingerprint(currentFiles) || index.IgnoreDigest != currentReport.IgnoreDigest {
-		return Result{}, fmt.Errorf("source inputs changed during analysis; retry the build")
+		return Result{}, fmt.Errorf("%w during analysis; retry the build", ErrSourceChanged)
 	}
 	options.emit("project", resolved, "", "started", 0, 0, started)
 	if err := writeOutputsWithOptions(ctx, out, resolved, cfg, index, skipped, started, target, options); err != nil {
@@ -274,7 +277,7 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 			return fmt.Errorf("read %s: %w", rel, err)
 		}
 		if int64(len(body)) != file.Size {
-			return fmt.Errorf("source changed during scan: %s", rel)
+			return fmt.Errorf("%w during scan: %s", ErrSourceChanged, rel)
 		}
 		if isBinary(body) {
 			if detectLanguage(rel) == "unity" {
@@ -322,7 +325,17 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 			exportSources = append(exportSources, assetExportSource{record, text})
 		}
 		if record.Language == "unity" {
-			parsed, err := parseUnityFile(ctx, record, text)
+			var parsed unityFile
+			var err error
+			if isUnityAnimation(record.Path) {
+				if index.unityAnimations == nil {
+					output := options.outputRoot(filepath.Join(root, cfg.OutputDir))
+					index.unityAnimations = readUnityAnimationCache(output)
+				}
+				parsed, err = index.unityAnimations.parse(ctx, record, text)
+			} else {
+				parsed, err = parseUnityFile(ctx, record, text)
+			}
 			if err != nil {
 				return err
 			}
@@ -387,6 +400,9 @@ func scanProjectWithOptions(ctx context.Context, root string, cfg config.Config,
 		options.emit("extract", root, rel, "completed", len(index.Files), 0, started)
 		return ctx.Err()
 	})
+	if index.unityAnimations != nil {
+		index.unityAnimations.previous = nil
+	}
 	skipped -= report.SkippedDirectories
 	for _, count := range report.Skipped {
 		skipped += count
@@ -524,7 +540,7 @@ func writeOutputsWithOptions(ctx context.Context, out, root string, cfg config.C
 				return err
 			}
 			if sourceFingerprint(files) != index.BuildIdentity.SourceFingerprint || report.IgnoreDigest != index.IgnoreDigest {
-				return fmt.Errorf("source inputs changed during publication; retry the build")
+				return fmt.Errorf("%w during publication; retry the build", ErrSourceChanged)
 			}
 			return nil
 		},
@@ -845,6 +861,7 @@ func writeOutputsStage(ctx context.Context, out, root string, cfg config.Config,
 			return err
 		}
 	}
+	index.unityAnimations.persist(out)
 	return writeOutputManifestAtomic(layout.Manifest, manifest)
 }
 

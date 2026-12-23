@@ -98,7 +98,7 @@ func TestMilestone6ReleaseFilesAreConfigured(t *testing.T) {
 		},
 		".github/workflows/release.yml": {
 			"goreleaser/goreleaser-action",
-			"v2.15.2",
+			"v2.20.7",
 			"tags:",
 			"GITHUB_TOKEN",
 			"HOMEBREW_TAP_TOKEN",

@@ -7,6 +7,46 @@ import (
 	"testing"
 )
 
+func TestWorkspaceBrokenSupplementCannotHideExclusions(t *testing.T) {
+	for _, body := range []string{
+		"\"excl\\u0075de\": [private]\napi_specifications: [broken\n",
+		"api_specifications: [broken\nexclude: [private]\n",
+		"exclude: []\nexclude: [private]\n",
+	} {
+		root := t.TempDir()
+		writeFile(t, root, ".goregraph-workspace.yml", body)
+		writeFile(t, root, "private/go.mod", "module example.test/private\n")
+		if _, err := discoverWorkspaceProjects(root, root, "goregraph-out"); err == nil {
+			t.Fatal("broken configuration silently dropped exclusions")
+		}
+	}
+}
+
+func TestWorkspaceRejectsInvalidExcludes(t *testing.T) {
+	for _, value := range []string{"[broken", "../game", "[../game]", "[/game]", "[false]", "['**']", "['.']", "['C:/game']"} {
+		root := t.TempDir()
+		writeFile(t, root, ".goregraph-workspace.yml", "exclude: "+value+"\n")
+		if _, err := discoverWorkspaceProjects(root, root, "goregraph-out"); err == nil {
+			t.Errorf("accepted invalid workspace exclude %q", value)
+		}
+	}
+}
+
+func TestWorkspaceExcludesPruneProjectsBeforeDiscovery(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".goregraph-workspace.yml", "exclude:\n  - game/Art/_work/\n  - game/Sicherung/\n")
+	for _, path := range []string{"game/Art/_work/copy", "game/Sicherung/copy", "game/Art/_worker", "other/Art/_work", "game/live"} {
+		writeFile(t, root, path+"/go.mod", "module example.test/game\n")
+	}
+	projects, err := discoverWorkspaceProjects(root, root, "goregraph-out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(workspaceProjectPaths(projects), ","); got != "game/Art/_worker,game/live,other/Art/_work" {
+		t.Fatalf("unexpected workspace projects: %s", got)
+	}
+}
+
 func TestWorkspaceDiscoverySkipsIgnoredUnityAndBlenderWorkspaces(t *testing.T) {
 	workspace := t.TempDir()
 	game := filepath.Join(workspace, "game")

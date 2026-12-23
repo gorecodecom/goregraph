@@ -1,0 +1,1 @@
+Plan a change to `RefreshWatcher` to detect cancelled updates.

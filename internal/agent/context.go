@@ -35,6 +35,7 @@ const (
 )
 
 type ContextRequest struct {
+	Published         bool   `json:"-"`
 	Mode              string `json:"mode,omitempty"`
 	Root              string `json:"root,omitempty"`
 	Query             string `json:"query"`
@@ -43,6 +44,8 @@ type ContextRequest struct {
 	PreviousContextID string `json:"previous_context_id,omitempty"`
 	ProtocolVersion   string `json:"protocol_version,omitempty"`
 	sourceSearchID    string
+	indexCache        *contextIndexCache
+	scip              *scipProvider
 }
 
 type ContextLocation struct {
@@ -193,6 +196,7 @@ type ContextPack struct {
 	RetryAnchors           []string                            `json:"retry_anchors,omitempty"`
 	VerificationRequests   []ContextVerificationRequest        `json:"verification_requests,omitempty"`
 	NavigationCandidates   []ContextNavigationCandidate        `json:"navigation_candidates,omitempty"`
+	SCIPReferences         []ContextSCIPReference              `json:"scip_references,omitempty"`
 	NextRead               *ReadSourceRequest                  `json:"next_read,omitempty"`
 
 	selectedSourceFactIDs []string
@@ -206,8 +210,15 @@ func BuildContext(request ContextRequest) (ContextPack, error) {
 	if err != nil {
 		return ContextPack{}, err
 	}
-	watcher := inspectContextWatcher(request.Root)
 	var pack ContextPack
+	if request.Published {
+		err = scan.WithExistingOutputRead(context.Background(), request.Root, func() error {
+			pack, err = buildContext(request)
+			return err
+		})
+		return pack, err
+	}
+	watcher := inspectContextWatcher(request.Root)
 	err = scan.WithOutputRead(context.Background(), request.Root, func() error {
 		pack, err = buildContext(request)
 		return err
@@ -233,7 +244,11 @@ func buildContext(request ContextRequest) (ContextPack, error) {
 		return buildAuditContext(loaded, request)
 	}
 	if request.Mode == "review" {
-		return buildReviewContext(loaded, request)
+		pack, err := buildReviewContext(loaded, request)
+		if err != nil {
+			return pack, err
+		}
+		return attachAutomaticSCIP(pack, loaded, request)
 	}
 	loaded, err = scopeProductionIndex(loaded, request)
 	if err != nil {
@@ -258,7 +273,11 @@ func buildContext(request ContextRequest) (ContextPack, error) {
 	if err != nil {
 		return ContextPack{}, err
 	}
-	return attachContextNextRead(pack, loaded, request)
+	pack, err = attachContextNextRead(pack, loaded, request)
+	if err != nil {
+		return pack, err
+	}
+	return attachAutomaticSCIP(pack, loaded, request)
 }
 
 func buildProductionContext(loaded loadedContextIndex, request ContextRequest) (ContextPack, error) {
@@ -930,9 +949,6 @@ func normalizeContextRequest(request ContextRequest) (ContextRequest, error) {
 	if request.Query == "" {
 		return ContextRequest{}, fmt.Errorf("context query is required")
 	}
-	if request.BudgetTokens == 0 {
-		request.BudgetTokens = DefaultContextBudgetTokens
-	}
 	if request.MaxFiles == 0 {
 		request.MaxFiles = DefaultContextMaxFiles
 	}
@@ -941,6 +957,9 @@ func normalizeContextRequest(request ContextRequest) (ContextRequest, error) {
 	}
 	if _, err := agentguide.Instruction(request.ProtocolVersion); err != nil {
 		return ContextRequest{}, fmt.Errorf("context protocol must be %q or %q", StrictV1, AdaptiveV2)
+	}
+	if request.BudgetTokens == 0 {
+		request.BudgetTokens = defaultBudgetForContext(request)
 	}
 	if request.BudgetTokens < MinContextBudgetTokens || request.BudgetTokens > MaxContextBudgetTokens {
 		return ContextRequest{}, fmt.Errorf(
@@ -957,6 +976,32 @@ func normalizeContextRequest(request ContextRequest) (ContextRequest, error) {
 		)
 	}
 	return request, nil
+}
+
+func defaultBudgetForContext(request ContextRequest) int {
+	if request.ProtocolVersion != AdaptiveV2 || request.Mode != "" || request.PreviousContextID != "" {
+		return DefaultContextBudgetTokens
+	}
+	// Reserve smaller budgets for a single anchored question. Planning and
+	// unanchored queries retain the normal allowance for related evidence.
+	words := strings.Fields(strings.ToLower(request.Query))
+	if len(words) < 2 || len(words) > 12 || len(contextQueryAnchors(request.Query)) != 1 {
+		return DefaultContextBudgetTokens
+	}
+	for _, word := range words {
+		switch strings.Trim(word, ",;?!") {
+		case "and", "or", "und", "oder":
+			return DefaultContextBudgetTokens
+		}
+	}
+	switch words[0] {
+	case "where", "wo":
+		return 800
+	case "why", "warum", "wieso", "weshalb":
+		return 1600
+	default:
+		return DefaultContextBudgetTokens
+	}
 }
 
 func EstimateContextTokens(value any) (int, error) {

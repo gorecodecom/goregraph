@@ -7,11 +7,15 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/gorecodecom/goregraph/internal/agent"
 )
 
 // serveStream owns all input buffering. A handoff receives every unread byte,
 // including pipelined requests and partial JSON, after the previous response.
 func serveStream(input io.Reader, output io.Writer, options Options, pending []byte, checkpoint func([]byte) error) error {
+	options.session = new(agent.ContextSession)
+	defer options.session.Close()
 	encoder := json.NewEncoder(output)
 	var readErr error
 	buffer := make([]byte, 4096)

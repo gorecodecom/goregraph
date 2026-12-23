@@ -868,11 +868,15 @@ func walkWorkspaceProjectRoots(workspaceRoot, currentAbs, dir, group, defaultOut
 	if err != nil {
 		return err
 	}
-	_, err = walkWorkspaceProjectRootsFound(workspaceRoot, currentAbs, dir, group, defaultOutput, projects, cfg.UseGitignore, gitignore.Matcher{})
+	excludes, err := workspaceExcludes(workspaceRoot)
+	if err != nil {
+		return err
+	}
+	_, err = walkWorkspaceProjectRootsFound(workspaceRoot, currentAbs, dir, group, defaultOutput, projects, cfg.UseGitignore, excludes, gitignore.Matcher{})
 	return err
 }
 
-func walkWorkspaceProjectRootsFound(workspaceRoot, currentAbs, dir, group, defaultOutput string, projects map[string]WorkspaceProjectRecord, useGitignore bool, matcher gitignore.Matcher) (bool, error) {
+func walkWorkspaceProjectRootsFound(workspaceRoot, currentAbs, dir, group, defaultOutput string, projects map[string]WorkspaceProjectRecord, useGitignore bool, excludes []string, matcher gitignore.Matcher) (bool, error) {
 	if useGitignore {
 		body, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
 		if err != nil && !os.IsNotExist(err) {
@@ -897,7 +901,7 @@ func walkWorkspaceProjectRootsFound(workspaceRoot, currentAbs, dir, group, defau
 			continue
 		}
 		abs := filepath.Join(dir, name)
-		if matcher.Ignored(workspaceRel(workspaceRoot, abs), true) {
+		if shouldSkipPath(workspaceRel(workspaceRoot, abs), true, config.Config{Exclude: excludes}, matcher) {
 			continue
 		}
 		nextGroup := group
@@ -909,7 +913,7 @@ func walkWorkspaceProjectRootsFound(workspaceRoot, currentAbs, dir, group, defau
 			foundProjectRoot = true
 			continue
 		}
-		foundNestedProjectRoot, err := walkWorkspaceProjectRootsFound(workspaceRoot, currentAbs, abs, nextGroup, defaultOutput, projects, useGitignore, matcher)
+		foundNestedProjectRoot, err := walkWorkspaceProjectRootsFound(workspaceRoot, currentAbs, abs, nextGroup, defaultOutput, projects, useGitignore, excludes, matcher)
 		if err != nil {
 			return false, err
 		}
@@ -1037,7 +1041,7 @@ func projectOutputDir(abs, fallback string) string {
 }
 
 func workspaceProjectKind(group, abs string) string {
-	if workspaceRegularFileExists(filepath.Join(abs, "ProjectSettings", "ProjectVersion.txt")) && workspaceRegularFileExists(filepath.Join(abs, "Packages", "manifest.json")) {
+	if unityProjectRoot(abs) {
 		return "game"
 	}
 	switch group {

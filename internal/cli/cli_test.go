@@ -47,6 +47,39 @@ func TestRunHelpShowsOptionalWatcherBeforeCommands(t *testing.T) {
 	}
 }
 
+func TestRunQuickStartAndCommandGuides(t *testing.T) {
+	help := func(args ...string) string {
+		t.Helper()
+		var out, diag bytes.Buffer
+		if code := Run(args, &out, &diag); code != 0 || diag.Len() != 0 {
+			t.Fatalf("%v: exit %d, stderr %q", args, code, diag.String())
+		}
+		return out.String()
+	}
+	for topic, example := range map[string]string{
+		"quickstart": "goregraph watch start .",
+		"setup":      "goregraph setup . --enable-scip --watch",
+		"affected":   "goregraph affected . --file src/login.ts",
+		"team":       "goregraph team /srv/goregraph/orders/current",
+	} {
+		guide := help("help", topic)
+		if !strings.Contains(guide, example) {
+			t.Errorf("%s guide missing %q", topic, example)
+		}
+		if topic != "quickstart" && guide != help(topic, "--help") {
+			t.Errorf("inconsistent help for %s", topic)
+		}
+	}
+	for _, topic := range []string{"quickstart", "setup"} {
+		guide := help("help", topic)
+		for _, want := range []string{"run project scripts", "goregraph setup . --disable-scip"} {
+			if !strings.Contains(guide, want) {
+				t.Errorf("%s guide missing %q", topic, want)
+			}
+		}
+	}
+}
+
 func TestRunWatcherHelpPathsShowQuickStart(t *testing.T) {
 	for _, args := range [][]string{
 		{"help", "watch"},
@@ -64,6 +97,8 @@ func TestRunWatcherHelpPathsShowQuickStart(t *testing.T) {
 				"goregraph watch start .",
 				"goregraph watch status .",
 				"goregraph watch autostart off .",
+				"goregraph setup .",
+				"indexers can run project scripts",
 			} {
 				if !strings.Contains(stdout.String(), want) {
 					t.Fatalf("watcher help missing %q:\n%s", want, stdout.String())
@@ -176,6 +211,8 @@ func TestRunHelpUsesProgressiveDisclosure(t *testing.T) {
 		}
 		text := stdout.String()
 		for _, want := range []string{
+			"goregraph help quickstart",
+			"goregraph setup .",
 			"Agent context:",
 			"goregraph build agent .",
 			"goregraph context . --query",

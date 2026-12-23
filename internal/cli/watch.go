@@ -45,9 +45,11 @@ exits non-zero if it does not stop. Events are logged to watch.log.
 Recognized workspace roots are selected automatically. For a workspace that
 is not recognized, use "goregraph watch start <workspace-path> --workspace".
 Stop a running watcher before changing its project/workspace mode.
-The watcher updates the agent index and dashboard after file changes. It does
-not run tests or application code. Installation never enables a watcher or
-starts a stopped watcher.
+The watcher updates the agent index and dashboard after file changes.
+Static analysis runs no tests or application code. Separately approved SCIP
+indexers can run project scripts, change files and download dependencies.
+Run "goregraph setup ." in a project to check tools and SCIP status.
+Installation never enables a watcher or starts a stopped watcher.
 
 All commands:
   start [path] [--workspace] [--autostart on|off]  Start in the background
@@ -332,7 +334,7 @@ func runWatch(args []string, stdout, stderr io.Writer) int {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		update := func(updateCtx context.Context, report func(scan.BuildEvent)) error {
-			execution := buildExecution{ctx: updateCtx, options: scan.DefaultBuildOptions()}
+			execution := buildExecution{ctx: updateCtx, options: scan.DefaultBuildOptions(), watcher: true}
 			execution.options.Observer = report
 			if !workspace {
 				needed, err := scan.ProjectUpdateNeeded(updateCtx, root.Path, scan.BuildTargetAll, execution.options)

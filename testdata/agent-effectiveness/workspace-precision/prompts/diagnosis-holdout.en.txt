@@ -1,0 +1,1 @@
+Why does `FitsBudget` sometimes reject short UTF-8 text?

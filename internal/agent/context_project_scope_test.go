@@ -31,16 +31,18 @@ func TestScopeProductionIndexKeepsExplicitAndLinkedEvidence(t *testing.T) {
 		{"Trace the write route", []string{"local", "linked"}},
 		{"Compare the write route with apps/neighbor", []string{"local", "linked", "noise"}},
 	} {
-		got, err := scopeProductionIndex(loaded, ContextRequest{Root: filepath.Join(root, "apps", "keeper"), Query: test.query})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var ids []string
-		for _, fact := range got.Index.Facts {
-			ids = append(ids, fact.ID)
-		}
-		if !slices.Equal(ids, test.want) || len(got.Index.Edges) != 1 || got.Index.Edges[0].ID != "resolved" {
-			t.Fatalf("%q: facts=%v, edges=%v", test.query, ids, got.Index.Edges)
+		for _, protocol := range []string{StrictV1, AdaptiveV2} {
+			got, err := scopeProductionIndex(loaded, ContextRequest{Root: filepath.Join(root, "apps", "keeper"), Query: test.query, ProtocolVersion: protocol})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, fact := range got.Index.Facts {
+				ids = append(ids, fact.ID)
+			}
+			if !slices.Equal(ids, test.want) || len(got.Index.Edges) != 1 || got.Index.Edges[0].ID != "resolved" {
+				t.Fatalf("%s %q: facts=%v, edges=%v", protocol, test.query, ids, got.Index.Edges)
+			}
 		}
 	}
 }

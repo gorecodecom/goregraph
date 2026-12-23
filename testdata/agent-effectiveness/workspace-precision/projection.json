@@ -1,0 +1,500 @@
+{
+  "facts": [
+    {
+      "id": "RefreshWatcher",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "watch.go",
+      "name": "RefreshWatcher",
+      "qualified": "engine.RefreshWatcher",
+      "line": 3,
+      "end_line": 8,
+      "confidence": "EXACT",
+      "search": "RefreshWatcher"
+    },
+    {
+      "id": "RetryDelay",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "watch.go",
+      "name": "RetryDelay",
+      "qualified": "engine.RetryDelay",
+      "line": 10,
+      "end_line": 10,
+      "confidence": "EXACT",
+      "search": "RetryDelay"
+    },
+    {
+      "id": "IndexReady",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "index.go",
+      "name": "IndexReady",
+      "qualified": "engine.IndexReady",
+      "line": 3,
+      "end_line": 3,
+      "confidence": "EXACT",
+      "search": "IndexReady"
+    },
+    {
+      "id": "CommitSnapshot",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "index.go",
+      "name": "CommitSnapshot",
+      "qualified": "engine.CommitSnapshot",
+      "line": 5,
+      "end_line": 5,
+      "confidence": "EXACT",
+      "search": "CommitSnapshot"
+    },
+    {
+      "id": "MeasureBytes",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "budget.go",
+      "name": "MeasureBytes",
+      "qualified": "engine.MeasureBytes",
+      "line": 3,
+      "end_line": 3,
+      "confidence": "EXACT",
+      "search": "MeasureBytes"
+    },
+    {
+      "id": "FitsBudget",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "budget.go",
+      "name": "FitsBudget",
+      "qualified": "engine.FitsBudget",
+      "line": 5,
+      "end_line": 5,
+      "confidence": "EXACT",
+      "search": "FitsBudget"
+    },
+    {
+      "id": "SaveDraft",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "client.go",
+      "name": "SaveDraft",
+      "qualified": "engine.SaveDraft",
+      "line": 5,
+      "end_line": 5,
+      "confidence": "EXACT",
+      "search": "SaveDraft"
+    },
+    {
+      "id": "ReadEpoch",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "client.go",
+      "name": "ReadEpoch",
+      "qualified": "engine.ReadEpoch",
+      "line": 7,
+      "end_line": 7,
+      "confidence": "EXACT",
+      "search": "ReadEpoch"
+    },
+    {
+      "id": "RemoveDraft",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "client.go",
+      "name": "RemoveDraft",
+      "qualified": "engine.RemoveDraft",
+      "line": 9,
+      "end_line": 9,
+      "confidence": "EXACT",
+      "search": "RemoveDraft"
+    },
+    {
+      "id": "SendBatch",
+      "kind": "symbol",
+      "project": "engine",
+      "file": "client.go",
+      "name": "SendBatch",
+      "qualified": "engine.SendBatch",
+      "line": 11,
+      "end_line": 11,
+      "confidence": "EXACT",
+      "search": "SendBatch"
+    },
+    {
+      "id": "AcceptDraft",
+      "kind": "symbol",
+      "project": "service",
+      "file": "drafts.go",
+      "name": "AcceptDraft",
+      "qualified": "service.AcceptDraft",
+      "line": 3,
+      "end_line": 3,
+      "confidence": "EXACT",
+      "search": "AcceptDraft"
+    },
+    {
+      "id": "CurrentEpoch",
+      "kind": "symbol",
+      "project": "service",
+      "file": "drafts.go",
+      "name": "CurrentEpoch",
+      "qualified": "service.CurrentEpoch",
+      "line": 5,
+      "end_line": 5,
+      "confidence": "EXACT",
+      "search": "CurrentEpoch"
+    },
+    {
+      "id": "MayRemove",
+      "kind": "symbol",
+      "project": "service",
+      "file": "drafts.go",
+      "name": "MayRemove",
+      "qualified": "service.MayRemove",
+      "line": 7,
+      "end_line": 7,
+      "confidence": "EXACT",
+      "search": "MayRemove"
+    },
+    {
+      "id": "BatchAllowed",
+      "kind": "symbol",
+      "project": "service",
+      "file": "drafts.go",
+      "name": "BatchAllowed",
+      "qualified": "service.BatchAllowed",
+      "line": 9,
+      "end_line": 9,
+      "confidence": "EXACT",
+      "search": "BatchAllowed"
+    },
+    {
+      "id": "Stand",
+      "kind": "symbol",
+      "project": "game/Unity",
+      "file": "Arena.cs",
+      "name": "Stand",
+      "qualified": "Arena.Stand",
+      "line": 3,
+      "end_line": 3,
+      "confidence": "EXACT",
+      "search": "Stand"
+    },
+    {
+      "id": "Clip",
+      "kind": "symbol",
+      "project": "game/Unity",
+      "file": "Geometry.cs",
+      "name": "Clip",
+      "qualified": "Geometry.Clip",
+      "line": 5,
+      "end_line": 5,
+      "confidence": "EXACT",
+      "search": "Clip Plane"
+    }
+  ],
+  "edges": [
+    {
+      "id": "SaveDraft-AcceptDraft",
+      "from_fact_id": "SaveDraft",
+      "to_fact_id": "AcceptDraft",
+      "kind": "call",
+      "confidence": "EXACT"
+    },
+    {
+      "id": "ReadEpoch-CurrentEpoch",
+      "from_fact_id": "ReadEpoch",
+      "to_fact_id": "CurrentEpoch",
+      "kind": "call",
+      "confidence": "EXACT"
+    },
+    {
+      "id": "RemoveDraft-MayRemove",
+      "from_fact_id": "RemoveDraft",
+      "to_fact_id": "MayRemove",
+      "kind": "call",
+      "confidence": "EXACT"
+    },
+    {
+      "id": "SendBatch-BatchAllowed",
+      "from_fact_id": "SendBatch",
+      "to_fact_id": "BatchAllowed",
+      "kind": "call",
+      "confidence": "EXACT"
+    },
+    {
+      "id": "CommitSnapshot-IndexReady",
+      "from_fact_id": "CommitSnapshot",
+      "to_fact_id": "IndexReady",
+      "kind": "call",
+      "confidence": "EXACT"
+    },
+    {
+      "id": "FitsBudget-MeasureBytes",
+      "from_fact_id": "FitsBudget",
+      "to_fact_id": "MeasureBytes",
+      "kind": "call",
+      "confidence": "EXACT"
+    }
+  ],
+  "targets": {
+    "symbol-refresh": {
+      "root": "engine",
+      "evidence": [
+        "RefreshWatcher"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "symbol-retry": {
+      "root": "engine",
+      "evidence": [
+        "RetryDelay"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "symbol-health": {
+      "root": "engine",
+      "evidence": [
+        "IndexReady"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "symbol-holdout": {
+      "root": "engine",
+      "evidence": [
+        "MeasureBytes"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": true
+    },
+    "ambiguous-status": {
+      "root": "engine",
+      "evidence": [
+        "IndexReady"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "ambiguous-plan": {
+      "root": "engine",
+      "evidence": [
+        "RetryDelay"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "ambiguous-game": {
+      "root": "engine",
+      "evidence": [
+        "Stand"
+      ],
+      "forbidden": [
+        "service"
+      ],
+      "holdout": false
+    },
+    "ambiguous-holdout": {
+      "root": "engine",
+      "evidence": [
+        "Clip"
+      ],
+      "forbidden": [
+        "service"
+      ],
+      "holdout": true
+    },
+    "cross-save": {
+      "root": "engine",
+      "evidence": [
+        "SaveDraft",
+        "AcceptDraft"
+      ],
+      "forbidden": [
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "cross-fetch": {
+      "root": "engine",
+      "evidence": [
+        "ReadEpoch",
+        "CurrentEpoch"
+      ],
+      "forbidden": [
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "cross-delete": {
+      "root": "engine",
+      "evidence": [
+        "RemoveDraft",
+        "MayRemove"
+      ],
+      "forbidden": [
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "cross-holdout": {
+      "root": "engine",
+      "evidence": [
+        "SendBatch",
+        "BatchAllowed"
+      ],
+      "forbidden": [
+        "game/Unity"
+      ],
+      "holdout": true
+    },
+    "diagnosis-zero": {
+      "root": "engine",
+      "evidence": [
+        "CommitSnapshot",
+        "IndexReady"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "diagnosis-wait": {
+      "root": "engine",
+      "evidence": [
+        "RetryDelay"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "diagnosis-clean": {
+      "root": "engine",
+      "evidence": [
+        "RefreshWatcher"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "diagnosis-holdout": {
+      "root": "engine",
+      "evidence": [
+        "FitsBudget",
+        "MeasureBytes"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": true
+    },
+    "planning-retry": {
+      "root": "engine",
+      "evidence": [
+        "RetryDelay"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "planning-epoch": {
+      "root": "engine",
+      "evidence": [
+        "IndexReady",
+        "CommitSnapshot"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "planning-budget": {
+      "root": "engine",
+      "evidence": [
+        "FitsBudget",
+        "MeasureBytes"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "planning-holdout": {
+      "root": "engine",
+      "evidence": [
+        "RefreshWatcher"
+      ],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": true
+    },
+    "unknown-region": {
+      "root": "engine",
+      "evidence": [],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "unknown-incident": {
+      "root": "engine",
+      "evidence": [],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "unknown-traffic": {
+      "root": "engine",
+      "evidence": [],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": false
+    },
+    "unknown-holdout": {
+      "root": "engine",
+      "evidence": [],
+      "forbidden": [
+        "service",
+        "game/Unity"
+      ],
+      "holdout": true
+    }
+  }
+}

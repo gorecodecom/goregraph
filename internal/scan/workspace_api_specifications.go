@@ -71,6 +71,11 @@ func snapshotWorkspaceAPISpecificationsCached(ctx context.Context, root string, 
 		return index, "workspace_selection_unavailable", nil
 	}
 	cfg.UpdateGitignore, cfg.FollowSymlinks = false, false
+	excludes, err := workspaceExcludes(root)
+	if err != nil {
+		return index, "", err
+	}
+	cfg.Exclude = append(cfg.Exclude, excludes...)
 	repositories := map[string]string{}
 	repositoryConfigs := map[string]config.Config{}
 	unavailableRepositories := map[string]bool{}

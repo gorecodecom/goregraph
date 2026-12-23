@@ -1,0 +1,1 @@
+Welche Funktion gibt die Bereitschaft des Index zurück? Zeige `IndexReady`.

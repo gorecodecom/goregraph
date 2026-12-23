@@ -1,0 +1,1 @@
+Verfolge `SendBatch` bis `BatchAllowed` in service für 51 Einträge.

@@ -1254,6 +1254,8 @@ func rankContextFactsForPrimaryQuery(facts []scan.AgentContextFactRecord, query,
 	shortQualifiedAnchors := contextUniqueLanguageAnchors(facts, queryAnchors)
 	uniqueRequestedRouteKey := contextUniqueRequestedRouteKey(facts, query)
 	transitionSource := contextEndpointTransitionSource(primaryQuery)
+	lexicalQuery := normalizeContextTerm(primaryQuery) == queryTerm
+	explicitEndpoint := uniqueRequestedRouteKey != "" && contextQueryExplicitlyRequestsEndpoint(query)
 	ranked := make([]rankedContextFact, 0, len(facts))
 	for _, fact := range facts {
 		factTokens := contextTokenSet(strings.Join([]string{
@@ -1285,7 +1287,7 @@ func rankContextFactsForPrimaryQuery(facts []scan.AgentContextFactRecord, query,
 		embeddedExact := false
 		score := 0
 		reason := "primary task match"
-		if normalizeContextTerm(primaryQuery) == queryTerm {
+		if lexicalQuery {
 			reason = "lexical match"
 		}
 		routeTerm := normalizeContextTerm(strings.TrimSpace(fact.HTTPMethod + " " + fact.Path))
@@ -1358,10 +1360,10 @@ func rankContextFactsForPrimaryQuery(facts []scan.AgentContextFactRecord, query,
 		case "RESOLVED":
 			score += scoreResolvedConfidence
 		}
-		promoteUniqueRoute := score < minimumContextSeedScore || contextQueryExplicitlyRequestsEndpoint(query)
-		if exactClass == 0 && promoteUniqueRoute && uniqueRequestedRouteKey != "" &&
-			contextEndpointRouteKey(fact) == uniqueRequestedRouteKey &&
-			(strings.EqualFold(fact.Kind, "route") || strings.EqualFold(fact.Kind, "api_endpoint")) {
+		if exactClass == 0 && uniqueRequestedRouteKey != "" &&
+			(score < minimumContextSeedScore || explicitEndpoint) &&
+			(strings.EqualFold(fact.Kind, "route") || strings.EqualFold(fact.Kind, "api_endpoint")) &&
+			contextEndpointRouteKey(fact) == uniqueRequestedRouteKey {
 			score += scoreRouteKind
 			reason = "unique route for requested mutation"
 		}
@@ -1471,12 +1473,12 @@ func contextUniqueRequestedRouteKey(facts []scan.AgentContextFactRecord, query s
 	collectRouteKeys := func(limitToExplicitProjects bool) map[string]bool {
 		routeKeys := map[string]bool{}
 		for _, fact := range facts {
-			if (limitToExplicitProjects && !explicitProjects[normalizeContextProject(fact.Project)]) ||
-				(publicRequested && contextEndpointInternal(fact)) ||
-				contextEndpointTaskFramingCollision(fact, query) ||
-				(!strings.EqualFold(fact.Kind, "route") && !strings.EqualFold(fact.Kind, "api_endpoint")) ||
+			if (!strings.EqualFold(fact.Kind, "route") && !strings.EqualFold(fact.Kind, "api_endpoint")) ||
+				(limitToExplicitProjects && !explicitProjects[normalizeContextProject(fact.Project)]) ||
 				strings.TrimSpace(fact.HTTPMethod) == "" || strings.TrimSpace(fact.Path) == "" ||
-				contextFactUsesTestSource(fact) || contextFactUsesGeneratedMetadata(fact) {
+				contextFactUsesTestSource(fact) || contextFactUsesGeneratedMetadata(fact) ||
+				(publicRequested && contextEndpointInternal(fact)) ||
+				contextEndpointTaskFramingCollision(fact, query) {
 				continue
 			}
 			factActions := contextActionFamilies(

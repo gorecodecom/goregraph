@@ -157,10 +157,10 @@ func supervise(ctx context.Context, root Root, executable string, options superv
 	if err != nil {
 		return err
 	}
-	if previous.Upgrading && time.Since(previous.Heartbeat) < heartbeatLimit && namedStopRequested(root, previous.Token, "supervisor.stop.request") {
-		previous.Upgrading, previous.Stopped = false, true
-		path, _ := statePath(root, "supervisor.json")
-		return writeJSON(path, previous)
+	if previous.Upgrading && time.Since(previous.Heartbeat) < heartbeatLimit {
+		if handled, err := acknowledgeUpgradeStop(root); handled || err != nil {
+			return err
+		}
 	}
 	release, token, err := acquireNamed(root, "supervisor.lock", "supervisor.json")
 	if err != nil {
@@ -313,9 +313,52 @@ func supervise(ctx context.Context, root Root, executable string, options superv
 	}
 }
 
+// acknowledgeUpgradeStop finishes a stop that was requested while the previous
+// supervisor handed over to this process. The state is written only under the
+// supervisor guard. A held guard means a live supervisor of this version is
+// starting, so the call fails like a refused acquire instead of overwriting its
+// state. Without file locks it writes unguarded, as older versions do. It
+// reports handled=false when there is nothing to acknowledge and the caller
+// proceeds to acquire the lock.
+func acknowledgeUpgradeStop(root Root) (bool, error) {
+	guard, err := takeGuard(root, "supervisor.lock")
+	if errors.Is(err, errGuardHeld) {
+		return false, fmt.Errorf("watcher already running for %s", root.Path)
+	}
+	if err != nil {
+		return false, err
+	}
+	defer guard.release()
+	previous, _, err := liveSupervisor(root)
+	if err != nil {
+		return false, err
+	}
+	if !previous.Upgrading || time.Since(previous.Heartbeat) >= heartbeatLimit || !namedStopRequested(root, previous.Token, "supervisor.stop.request") {
+		return false, nil
+	}
+	previous.Upgrading, previous.Stopped = false, true
+	path, err := statePath(root, "supervisor.json")
+	if err != nil {
+		return false, err
+	}
+	return true, writeJSON(path, previous)
+}
+
 // The supervisor may release a crashed child's lock only after command.Wait
 // has proved that its own child exited and the runtime still names that PID.
+// It holds the run guard while it checks, publishes and removes, so a worker
+// that started in between is never released. A held guard belongs to such a
+// successor, whose own acquire deals with the old lock, so nothing is done.
+// Without file locks it proceeds unguarded, as older versions do.
 func releaseExitedWorker(root Root, pid int) error {
+	guard, err := takeGuard(root, "run.lock")
+	if errors.Is(err, errGuardHeld) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer guard.release()
 	path, err := statePath(root, "runtime.json")
 	if err != nil {
 		return err
@@ -338,7 +381,12 @@ func releaseExitedWorker(root Root, pid int) error {
 		return err
 	}
 	lock, _ := statePath(root, "run.lock")
-	return removeLockDir(lock)
+	// A directory that could not be removed keeps its record, so the next
+	// guard holder takes it over at once.
+	if err = removeLockDir(lock); err == nil {
+		guard.clear()
+	}
+	return err
 }
 
 func awaitExistingWorker(root Root, interval time.Duration) <-chan error {
@@ -348,7 +396,7 @@ func awaitExistingWorker(root Root, interval time.Duration) <-chan error {
 		defer ticker.Stop()
 		for range ticker.C {
 			status, err := GetStatus(root)
-			if err != nil || (!status.Running && runLockReleased(root)) {
+			if err != nil || lockAbandonedNow(root, "run.lock") || (!status.Running && runLockReleased(root)) {
 				done <- err
 				return
 			}
@@ -358,14 +406,17 @@ func awaitExistingWorker(root Root, interval time.Duration) <-chan error {
 }
 
 // runLockReleased reports whether the run lock no longer blocks a new worker:
-// it is gone, or old enough for acquireNamed to take it over. A worker marks
-// itself stopped before it releases the lock, so a successor started in
-// between would be refused.
+// it is gone, abandoned by a guarded worker that died, or old enough for
+// acquireNamed to take it over. A worker marks itself stopped before it
+// releases the lock, so a successor started in between would be refused.
 func runLockReleased(root Root) bool {
 	lock, err := statePath(root, "run.lock")
 	if err != nil {
 		return true
 	}
 	info, err := os.Stat(lock)
-	return err != nil || time.Since(info.ModTime()) >= heartbeatLimit
+	if err != nil {
+		return true
+	}
+	return lockAbandonedNow(root, "run.lock") || time.Since(info.ModTime()) >= heartbeatLimit
 }

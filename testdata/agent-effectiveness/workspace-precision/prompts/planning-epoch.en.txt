@@ -1,0 +1,1 @@
+Plan a change to `IndexReady` and `CommitSnapshot` for negative generations.

@@ -2,28 +2,26 @@
 
 This file lists every user-facing GoreGraph command, what it does, and common variations.
 
-## Local 1.4.3 controls
-
-Build, scan and workspace update commands accept `--progress auto|plain|json|off`.
-Progress and five-second heartbeats use stderr; command summaries remain on stdout.
-`--file-timeout 5s` bounds cooperative script analysis per file; `0s` disables it.
-`--project-timeout 0s` is unlimited by default and also applies to project snapshot
-checks. Ctrl-C cancels work and interrupted publication preserves a recoverable
-previous generation. Cancellation takes effect at cooperative checkpoints.
-
-The agent workflow defaults to the existing `strict-v1` protocol. Compare the
-optional adaptive workflow with:
-
-```bash
-goregraph context . --query "<current coding task>" --protocol adaptive-v2
-goregraph mcp --protocol adaptive-v2
-```
-
-Adaptive responses add generation/health metadata, bounded source verification
-requests and stable fallback reasons within the existing token budget. This is
-an opt-in local candidate; new end-to-end token savings have not been established.
+[Kurzanleitung auf Deutsch](docs/KURZANLEITUNG.md) · [Automatic SCIP](docs/scip.md) · [Codex and Claude Code](docs/agent-plugins.md)
 
 ## Quick start
+
+Start in the directory containing your project manifest. Both commands are read-only.
+
+```bash
+goregraph help quickstart
+goregraph setup .
+```
+
+| Goal | Next step |
+| --- | --- |
+| Keep the index current | Run `goregraph setup . --watch` if no watcher covers the project. |
+| Add symbol references | Install a suggested indexer, then review [SCIP permissions](#goregraph-setup-project) before granting access. |
+| Ask a coding assistant | Keep your existing MCP connection or install the [plugin](docs/agent-plugins.md) once. |
+| Check a change | Use `goregraph affected . --file src/login.ts` with an indexed file of your own. |
+| Use a shared snapshot | See the [team guide](docs/team.md) for publication and access control. |
+
+For a one-time snapshot without a watcher, use the build commands below.
 
 ### Agent context
 
@@ -59,11 +57,20 @@ Run `goregraph help` for this standard workflow view. Run
 command catalog. Every command also supports its own `help`, `--help`, or `-h`
 form.
 
+## Progress and timeouts
+
+Build, scan and workspace update commands accept `--progress auto|plain|json|off`.
+Progress and five-second heartbeats use stderr. Command summaries remain on stdout.
+`--file-timeout 5s` bounds cooperative script analysis per file. Use `0s` to disable it.
+`--project-timeout 0s` is unlimited by default and also applies to project snapshot
+checks. Ctrl-C cancels work and interrupted publication preserves a recoverable
+previous generation. Cancellation takes effect at cooperative checkpoints.
+
 ## Standard commands
 
-The standard CLI surface is `build`, `context`, `dashboard`, `results`, `doctor`,
-`workspace`, and `mcp`. For the normal agent workflow, build the bounded agent
-projection and request one task-specific Context Pack:
+The local MCP server defaults to `adaptive-v2`. The standalone `context` command
+defaults to `strict-v1`. Add `--protocol adaptive-v2` to match local MCP and
+include eligible SCIP references. To request a strict Context Pack manually:
 
 ```bash
 goregraph build agent <path>
@@ -285,8 +292,9 @@ and merge it; clean operations do not treat it as generated output.
 
 ## `goregraph help`
 
-Shows the compact, task-oriented global CLI help. It leads with the agent
-context, dashboard, and diagnosis workflows plus the core command set.
+Shows watcher status, setup, common workflows and core commands.
+Use `goregraph help quickstart` for a walkthrough from the project directory.
+Use `goregraph <command> --help` for options and examples.
 
 `goregraph help --all` shows every core, manual, maintenance, compatibility,
 and utility command together with the project/workspace scope rules. Workspace
@@ -305,11 +313,71 @@ Variations:
 goregraph help
 goregraph --help
 goregraph -h
+goregraph help quickstart
+goregraph help setup
+goregraph help watch
+goregraph help affected
+goregraph help team
 goregraph help --all
 goregraph --help --all
 goregraph workspace help
 goregraph workspace help --all
 ```
+
+## `goregraph setup [project]`
+
+Without flags, check installed tools, watcher coverage and live SCIP status.
+The default is the current directory. Use the project root even if a workspace
+watcher covers it. If this command is missing, check the installed executable
+with `goregraph setup --help`. Earlier builds can also report 1.4.5.
+
+| Option | Effect |
+| --- | --- |
+| `--watch` | Reuse a project or workspace watcher, or start one with the usual login prompt. |
+| `--enable-scip` | Approve the detected installed indexers for this directory and future edits, after a confirmation. Combine with `--watch` for automatic refresh. |
+| `--yes` | Confirm `--enable-scip` without a prompt, for scripts. |
+| `--disable-scip` | Revoke approval and leave the watcher unchanged. Use this flag alone. |
+
+Install any desired [indexer](docs/scip-indexers.md) separately. Only approve
+trusted tools and projects. External builds can run project scripts, change
+files and download dependencies, including after branch changes.
+
+```bash
+goregraph setup . --enable-scip --watch
+goregraph setup .                        # look for Automatic SCIP: ready
+goregraph watch status .
+```
+
+The watcher must support automatic SCIP. No manual import is needed.
+To revoke access, run `goregraph setup . --disable-scip`. See [SCIP](docs/scip.md)
+for cache behavior and [dashboard status](docs/scip-dashboard.md) for snapshot timing.
+
+## `goregraph affected <root> --file <relative-path>`
+
+Read the existing agent index and print JSON listing potential dependents,
+projects and tests. No tests run. Replace the examples with indexed files
+relative to the project or workspace root.
+
+```bash
+goregraph affected . --file src/login.ts
+goregraph affected . --file src/login.ts --file src/user.ts --depth 2
+goregraph affected . --file src/login.ts --scip /tmp/index.scip
+```
+
+Repeat `--file` for multiple changes. `--depth` accepts 1–32 hops and defaults
+to 5. At most 500 dependents are returned. Follow `depends_on` back to the
+change. Current approved SCIP references are used automatically. An explicit
+`--scip` file overrides them for this request and must match the root and
+revision. References alone cannot prove calls. See [change impact](docs/affected.md).
+
+## `goregraph team <published-root>`
+
+Configure an MCP client or a restricted SSH command to launch, for example,
+`goregraph team /srv/goregraph/orders/current`. This serves read-only
+`task_context` over stdio for one trusted, immutable release. Clients omit
+the root. The host must enforce access control. GoreGraph opens no port and
+provides no authentication. See [publishing and serving snapshots](docs/team.md).
+Use `goregraph mcp` for a local working directory.
 
 ## `goregraph build <agent|dashboard|all> [path]`
 
@@ -548,7 +616,10 @@ stale. Stop the watcher before restarting with `--workspace` to switch modes.
 graceful stop but leaves autostart unchanged. `watch run [path]` is the
 foreground worker form; login startup uses the internal supervisor. The watcher checks the same selected
 files as the scanner every three seconds, coalesces edits, and updates both
-agent and dashboard projections. It never runs tests or application code.
+agent and dashboard projections. Static analysis runs no tests or application
+code. Separately approved [SCIP indexers](docs/scip.md) can run project
+scripts, change files and download dependencies. Check their live status
+with `goregraph setup .` in the project directory.
 The CLI is the same on Windows, macOS and Linux; login startup uses the
 current user's native mechanism when available. An already open static
 dashboard may need reloading.
@@ -1736,6 +1807,11 @@ Important behavior:
 
 Starts the read-only MCP stdio server.
 
+Use the [Codex or Claude Code plugin](docs/agent-plugins.md) or one direct
+registration. Avoid registering both in the same client. Local `adaptive-v2`
+can include current approved SCIP references automatically. To replay the
+strict workflow, use `goregraph mcp --protocol strict-v1`.
+
 This command is meant to be started by an MCP-capable coding assistant or editor integration, not used as an interactive shell command by a human.
 
 Use when:
@@ -1829,7 +1905,7 @@ Expected output:
 goregraph 1.3.0
 commit: dev
 built: unknown
-go: go1.23.x
+go: go1.27.x
 platform: darwin/arm64
 schema: 3
 ```

@@ -1,0 +1,1 @@
+Wie prüft `IndexReady` beim aktuellen Stand die Bereitschaft nach einem Unity-Update?

@@ -1,0 +1,19 @@
+{
+  "name": "goregraph",
+  "description": "GoreGraph plugins for local source-backed code intelligence.",
+  "owner": {
+    "name": "GoreCode"
+  },
+  "plugins": [
+    {
+      "name": "goregraph",
+      "source": "./plugins/goregraph",
+      "description": "Local code intelligence with source-backed context for coding agents.",
+      "category": "Productivity",
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      }
+    }
+  ]
+}

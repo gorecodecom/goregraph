@@ -94,6 +94,10 @@ func TestCommandsReferenceDocumentsEveryUserCommand(t *testing.T) {
 	for _, command := range []string{
 		"goregraph help",
 		"goregraph help --all",
+		"goregraph help quickstart",
+		"## `goregraph setup [project]`",
+		"## `goregraph affected <root> --file <relative-path>`",
+		"## `goregraph team <published-root>`",
 		"goregraph dashboard",
 		"goregraph scan",
 		"goregraph update",

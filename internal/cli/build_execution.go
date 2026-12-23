@@ -17,6 +17,7 @@ import (
 type buildExecution struct {
 	ctx     context.Context
 	options scan.BuildOptions
+	watcher bool
 }
 
 func buildCommand(args []string) bool {
