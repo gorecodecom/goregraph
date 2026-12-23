@@ -4,6 +4,8 @@
 
 # GoreGraph
 
+[Quick Start](#quick-start) · [Kurzanleitung auf Deutsch](docs/KURZANLEITUNG.md) · [All commands](COMMANDS.md) · [Codex and Claude Code](docs/agent-plugins.md)
+
 GoreGraph is a local, deterministic code-intelligence CLI. It scans source code without executing it and creates evidence-backed project maps for developers and AI coding assistants.
 
 It answers practical orientation questions: where a symbol is defined, what it calls, which HTTP route reaches it, which frontend API usage maps to a backend endpoint, and which tests or persistence boundaries are connected to it.
@@ -14,7 +16,8 @@ The tool is intentionally conservative:
 - no network access during scans or Git-update previews; only an explicit Git
   update command with `--execute` fetches `origin`
 - no telemetry
-- no project code execution
+- no project code execution by the static analyzer. Separately authorized
+  background SCIP tools may run project builds and download dependencies
 - no Git hooks
 - no agent config writes
 - no global project modifications
@@ -53,6 +56,21 @@ Local 1.4.1 testing and rollback are documented in
 [`docs/LOCAL-1.4.1.md`](docs/LOCAL-1.4.1.md).
 
 ## 1.4.5 — Unreleased
+
+Run `goregraph setup .` in a project for a read-only check. Once a compatible
+indexer is installed, an operator can run `goregraph setup . --enable-scip --watch`
+in a **trusted project**. External indexers may execute project build scripts,
+modify files and fetch dependencies. The optional worker runs independently
+of standard scans. See [automatic SCIP](docs/scip.md) for scope and revocation.
+
+- [Trace change impact](docs/affected.md) from a changed file to callers, API
+  consumers and tests. Current, approved SCIP references also supplement
+  adaptive MCP context without rewriting the static graph.
+- [Install the local MCP plugin](docs/agent-plugins.md) in Codex or Claude Code.
+- [Serve an immutable team snapshot](docs/team.md) over existing SSH infrastructure.
+  The optional CI publisher selects a validated release on the serving host.
+- [Compare ordinary search, GoreGraph and SpannerCG](docs/spannercg-comparison.md)
+  using matched, independently recorded attempts.
 
 Adaptive context can suggest indexed directories from opt-in, human-authored
 module purposes. It explains the matched terms and can prepare a read request
@@ -336,6 +354,28 @@ After extracting an archive, follow the manual installation steps above so the
 executable is available from every project directory.
 
 ## Quick Start
+
+**Start in your own project.** With the current source build, run these
+read-only commands from the directory containing your project manifest.
+
+```sh
+goregraph help quickstart
+goregraph setup .
+```
+
+If no watcher covers the project, run `goregraph setup . --watch` for ongoing
+updates or `goregraph build all .` for a one-time snapshot. Once indexed, open
+`goregraph dashboard open .` or check [change impact](docs/affected.md) with
+`goregraph affected . --file src/login.ts`, substituting your own file.
+
+For optional [automatic SCIP](docs/scip.md), install a matching indexer
+suggested by setup. Only in a trusted project, run
+`goregraph setup . --enable-scip --watch`. Indexers can run scripts, change
+files and download dependencies. Check for `ready` with `goregraph setup .`.
+The watcher handles later edits. No manual SCIP import is needed.
+Earlier builds may also report 1.4.5. Verify `goregraph setup --help`.
+Supervised watchers pick up a replacement at the same path automatically.
+See `goregraph help watch` for older watchers.
 
 **See who calls a function in five minutes.** From a clone or source archive,
 open the [small example workspace](examples/first-look/README.md) and follow its
@@ -747,6 +787,11 @@ goregraph workspace clean . --execute
 ```
 
 ## Commands
+
+See [COMMANDS.md](COMMANDS.md) for all options, including [setup](COMMANDS.md#goregraph-setup-project),
+[change impact](docs/affected.md) and [shared snapshots](docs/team.md).
+In a terminal, try `goregraph help quickstart`, `goregraph setup --help`
+or `goregraph help --all`.
 
 ```bash
 goregraph help
@@ -1341,8 +1386,10 @@ pointed at a recognized workspace. Stop that watcher, then start it again with
 autostart. The same commands work on Windows,
 macOS, and Linux; login autostart is opt-in and user-specific. The watcher checks
 selected file contents every few seconds, coalesces saves, and runs the existing
-project or workspace update for agent index and dashboard. It does not run tests
-or application code. An already open static dashboard may need a browser reload.
+project or workspace update for agent index and dashboard. Static analysis runs
+no tests or application code. Separately approved [SCIP indexers](docs/scip.md)
+can run project scripts, change files and download dependencies.
+An already open static dashboard may need a browser reload.
 See the [watcher design and platform behavior](docs/file-watcher-proposal.md).
 
 Watcher status reports the last successful file check separately from the last
@@ -1712,6 +1759,10 @@ derive requested scope only from the actual invocation.
 
 ## Agent workflow skills and plugins
 
+For Codex and Claude Code, follow the [plugin installation guide](docs/agent-plugins.md).
+If your client already has a working GoreGraph MCP connection, keep it and
+skip the plugin. Either option can use current approved SCIP references.
+
 Normal GoreGraph use remains compatible with Brainstorming, TDD, debugging,
 and review skills. The generated Agent Guide should remain the authority for
 source acquisition; complementary workflow skills should run after the guide
@@ -1803,11 +1854,14 @@ GoreGraph does not:
 - install Git hooks
 - modify agent instruction files
 - modify editor settings
-- run background daemons
+- start a watcher during installation
 - follow symlinks by default
 
 GoreGraph does:
 
+- run a background watcher when enabled by the user
+- allow separately approved SCIP indexers to run project builds, write
+  files and download dependencies for the authorized project
 - read files under the selected scan root
 - write to `goregraph-out/`
 - write workspace registry/overlay files under a detected workspace root and already indexed sibling output directories

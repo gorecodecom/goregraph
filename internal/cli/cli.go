@@ -51,8 +51,7 @@ func Run(args []string, stdout, stderr io.Writer) (code int) {
 		return 0
 	}
 	if isHelp(args[0]) {
-		if len(args) == 2 && (args[1] == "watch" || args[1] == "watcher") {
-			printWatchHelp(stdout)
+		if len(args) == 2 && printHelpTopic(args[1], stdout) {
 			return 0
 		}
 		return runHelpSelector(args[1:], stdout, stderr, printHelp, printAllHelp, "goregraph help")
@@ -1858,6 +1857,47 @@ func runHelpSelector(
 	}
 }
 
+func printHelpTopic(topic string, w io.Writer) bool {
+	switch topic {
+	case "watch", "watcher":
+		printWatchHelp(w)
+	case "quickstart":
+		fmt.Fprint(w, `Quick start from the project directory (. means the current directory)
+
+1. Check your tools and watcher without changing anything.
+   goregraph setup .
+
+2. Choose how to keep the index current. Skip this if a watcher covers you.
+   goregraph watch start .       # refresh after edits
+   goregraph build all .         # alternative for a one-time snapshot
+
+3. Use the index. Replace the example file with a path in your project.
+   goregraph dashboard open .
+   goregraph context . --protocol adaptive-v2 --query "Where is login handled?"
+   goregraph affected . --file src/login.ts
+
+Optional: get more precise symbol references with automatic SCIP.
+   Install a matching indexer shown by setup. It can run project scripts,
+   change files and download dependencies. Only approve trusted projects.
+   goregraph setup . --enable-scip --watch
+   Run goregraph setup . again to check for ready. No manual import is needed.
+   goregraph setup . --disable-scip     # keep the watcher running
+
+For Codex or Claude Code, use the GoreGraph plugin or one existing MCP
+connection (goregraph mcp). Check index health with goregraph doctor .
+`)
+	case "setup":
+		fmt.Fprint(w, setupHelp)
+	case "affected":
+		fmt.Fprint(w, affectedHelp)
+	case "team":
+		fmt.Fprint(w, teamHelp)
+	default:
+		return false
+	}
+	return true
+}
+
 func printHelp(w io.Writer) {
 	fmt.Fprint(w, `GoreGraph creates deterministic local code maps.
 
@@ -1867,7 +1907,8 @@ File watcher (optional; never enabled by installation; guide: goregraph help wat
 `)
 	fmt.Fprint(w, watch.HelpSummary())
 	fmt.Fprint(w, `
-Common workflows:
+First steps: goregraph help quickstart
+  goregraph setup .    Check tools, watcher and optional SCIP (read-only)
   Agent context:
     goregraph build agent .
     goregraph context . --query "<current coding task>"
@@ -1878,6 +1919,8 @@ Common workflows:
     goregraph doctor .
 
 Core commands:
+  affected <path>   Find files and tests that depend on a changed file
+  team <path>       Share a published snapshot with an MCP client over stdio
   build <target>    Build agent, dashboard, or all project projections
   context <path>    Build one deterministic, budgeted Context Pack
   read <root>       Read bounded source ranges with delivery receipts
@@ -1889,11 +1932,8 @@ Core commands:
   workspace         Build, update, and inspect workspace-wide projections
   mcp               Start standard MCP with task_context only
 
-More commands and compatibility aliases:
-  goregraph help --all
-
-Command-specific help:
-  goregraph <command> --help
+More commands: goregraph help --all
+Details:       goregraph <command> --help
 `)
 }
 
@@ -1905,6 +1945,9 @@ Usage: goregraph <command> [options]
 Core commands:
   build <target>    Build agent, dashboard, or all project projections
   context <path>    Build one deterministic, budgeted Context Pack
+  affected <path>   Trace changed files to dependents and tests, optionally using SCIP
+  setup [path]      Check integration and optionally enable automatic SCIP
+  team <path>       Serve task_context for one published root over stdio
   read <root>       Read bounded source ranges with delivery receipts
   answer-check      Check answer paths and citations against a supplied ledger
   dashboard         Print, open, or edit the applicable dashboard
@@ -1930,9 +1973,12 @@ Compatibility:
 
 Utility:
   version           Print build metadata
-  help              Show this help
+  help              Show workflows or a guide (quickstart, setup, watch, affected, team)
 
 Examples:
+  goregraph help quickstart
+  goregraph setup .
+  goregraph affected . --file src/login.ts
   goregraph build agent .
   goregraph build dashboard .
   goregraph dashboard open .
