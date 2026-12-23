@@ -48,6 +48,7 @@ func TestSetupPreviewAndLocalConsent(t *testing.T) {
 	check(2, "Usage:", "--disable-scip", "--enable-scip")
 	check(0, "Automatic SCIP: pending", "--enable-scip")
 	check(0, "Automatic SCIP disabled", "--disable-scip")
+	check(1, "no SCIP approval found", "--disable-scip")
 	if scipauto.Inspect(root).State != "disabled" {
 		t.Fatal("not revoked")
 	}

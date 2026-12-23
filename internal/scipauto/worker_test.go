@@ -209,3 +209,102 @@ func TestAutomaticSCIPWorker(t *testing.T) {
 	}
 	t.Fatalf("background refresh did not complete: %+v", Inspect(root))
 }
+
+func TestAutomaticSCIPRevokesDeletedProject(t *testing.T) {
+	root, _ := fixture(t)
+	path, err := filename(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := Disable(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("grant survived revocation: %v", err)
+	}
+}
+
+func TestRevocationRootResolvesParentsOfMissingPath(t *testing.T) {
+	target, err := projectRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(target, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	want := filepath.Join(target, "gone", "project")
+	if got, err := revocationRoot(filepath.Join(alias, "gone", "project")); err != nil || got != want {
+		t.Fatalf("resolved %q, want %q: %v", got, want, err)
+	}
+}
+
+func TestAutomaticSCIPBacksOffWhenIndexerChangesInputs(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		root, g := fixture(t)
+		calls := 0
+		run := func(_ context.Context, _ string, _ Tool, out string) error {
+			calls++
+			put(t, filepath.Join(root, "generated.json"), []byte(strings.Repeat("x", calls)))
+			if fails {
+				return errors.New("build failed")
+			}
+			put(t, out, artifact())
+			return nil
+		}
+		for range 10 {
+			refresh(context.Background(), g, run)
+		}
+		want := 2
+		if fails {
+			want = 1
+		}
+		if calls != want {
+			t.Fatalf("fails=%t: %d runs without waiting, want %d", fails, calls, want)
+		}
+		r := latest(g)
+		r.Updated -= int64((failureBackoff + time.Minute) / time.Second)
+		if err := writeJSON(filepath.Join(g.dir(), "status.json"), r); err != nil {
+			t.Fatal(err)
+		}
+		refresh(context.Background(), g, run)
+		if calls != want+1 {
+			t.Fatalf("fails=%t: no retry after the backoff", fails)
+		}
+	}
+}
+
+func TestUnsettledBackoffGrowsToLimit(t *testing.T) {
+	for runs, want := range map[int]time.Duration{0: 0, 1: 0, 2: 5 * time.Minute, 3: 10 * time.Minute, 5: 40 * time.Minute, 6: time.Hour, 1000: time.Hour} {
+		if got := unsettledBackoff(runs); got != want {
+			t.Errorf("%d runs: %s, want %s", runs, got, want)
+		}
+	}
+}
+
+func TestAutomaticSCIPRevocationNeedsMatchingApproval(t *testing.T) {
+	root, _ := fixture(t)
+	for _, path := range []string{root + "-typo", t.TempDir()} {
+		if err := Disable(path); !errors.Is(err, ErrNotApproved) {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+	if _, ok := approved(root); !ok {
+		t.Fatal("revoked another project")
+	}
+	// On a case-insensitive filesystem another spelling is the same project.
+	parent := filepath.Dir(root)
+	spelled := filepath.Join(filepath.Dir(parent), strings.ToUpper(filepath.Base(parent)), filepath.Base(root))
+	if _, err := os.Stat(spelled); err != nil {
+		t.Skip("case-sensitive filesystem")
+	}
+	if err := Disable(spelled); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := approved(root); ok {
+		t.Fatal("grant survived revocation through another spelling")
+	}
+}

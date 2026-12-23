@@ -69,6 +69,26 @@ func (w *Worker) Close() {
 	}
 }
 
+const (
+	failureBackoff      = 5 * time.Minute
+	maxUnsettledBackoff = time.Hour
+)
+
+// unsettledBackoff delays another run after inputs changed during indexing. The
+// first retry is immediate, since an ordinary edit or a one-time generated file
+// settles. Later ones slow down, so an indexer that rewrites project files on
+// every run cannot keep building without end.
+func unsettledBackoff(runs int) time.Duration {
+	if runs < 2 {
+		return 0
+	}
+	delay := failureBackoff
+	for i := 2; i < runs && delay < maxUnsettledBackoff; i++ {
+		delay *= 2
+	}
+	return min(delay, maxUnsettledBackoff)
+}
+
 type runner func(context.Context, string, Tool, string) error
 
 func refresh(ctx context.Context, g grant, run runner) {
@@ -86,13 +106,17 @@ func refresh(ctx context.Context, g grant, run runner) {
 		_ = save(result{State: "failed", Reason: "cannot verify project inputs"})
 		return
 	}
+	elapsed := time.Since(time.Unix(prev.Updated, 0))
+	if prev.State == "stale" && elapsed < unsettledBackoff(prev.Unsettled) {
+		return
+	}
 	if start == prev.Digest {
 		if prev.State == "ready" {
 			if _, sum := cacheData(g); sum != "" && sum == prev.Cache {
 				return
 			}
 		}
-		if (prev.State == "failed" || prev.State == "missing") && time.Since(time.Unix(prev.Updated, 0)) < 5*time.Minute {
+		if (prev.State == "failed" || prev.State == "missing") && elapsed < failureBackoff {
 			return
 		}
 	}
@@ -101,8 +125,16 @@ func refresh(ctx context.Context, g grant, run runner) {
 		active, ok := approved(g.Root)
 		return ok && active.ID == g.ID && ctx.Err() == nil
 	}
-	if !authorized() || save(result{State: "running"}) != nil {
+	if !authorized() || save(result{State: "running", Unsettled: prev.Unsettled}) != nil {
 		return
+	}
+	// A failed tool may have changed inputs itself. Recording the state it left
+	// keeps the failure backoff effective for the next check.
+	toolFailed := func(reason string) {
+		if after, err := fingerprint(g.Root); err == nil {
+			start = after
+		}
+		_ = save(result{State: "failed", Reason: reason})
 	}
 	work, err := os.MkdirTemp(g.dir(), ".attempt-")
 	if err != nil {
@@ -122,12 +154,12 @@ func refresh(ctx context.Context, g grant, run runner) {
 		}
 		out := filepath.Join(work, fmt.Sprintf("index-%d.scip", i))
 		if err := runApproved(ctx, g, tool, out, run); err != nil {
-			_ = save(result{State: "failed", Reason: tool.Name + " did not finish, check the project toolchain"})
+			toolFailed(tool.Name + " did not finish, check the project toolchain")
 			return
 		}
 		links, err := readArtifact(out)
 		if err != nil {
-			_ = save(result{State: "failed", Reason: tool.Name + " returned an invalid SCIP index"})
+			toolFailed(tool.Name + " returned an invalid SCIP index")
 			return
 		}
 		for _, ref := range links {
@@ -144,7 +176,11 @@ func refresh(ctx context.Context, g grant, run runner) {
 	}
 	end, err := fingerprint(g.Root)
 	if err != nil || start != end {
-		_ = save(result{State: "stale", Reason: "project changed during indexing"})
+		reason := "project changed during indexing"
+		if prev.Unsettled > 0 {
+			reason = "project changed during repeated indexing, retrying less often, check whether the indexer rewrites project files"
+		}
+		_ = save(result{State: "stale", Reason: reason, Unsettled: prev.Unsettled + 1})
 		return
 	}
 	path := filepath.Join(g.dir(), "references.json")

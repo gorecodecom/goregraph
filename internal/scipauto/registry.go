@@ -38,6 +38,8 @@ type result struct {
 	Digest  string
 	Updated int64
 	Cache   string
+	// Unsettled counts consecutive runs whose inputs changed during indexing.
+	Unsettled int
 }
 
 func projectRoot(root string) (string, error) {
@@ -174,20 +176,72 @@ func sameTools(a, b []Tool) bool {
 	return true
 }
 
-// Disable revokes the grant. Previous results cannot be reused after re-enabling.
-func Disable(root string) error {
-	root, err := projectRoot(root)
-	if err != nil {
-		return err
+// revocationRoot resolves root like projectRoot, but keeps the path of a deleted
+// project addressable through its nearest existing parent.
+func revocationRoot(root string) (string, error) {
+	resolved, err := projectRoot(root)
+	if !errors.Is(err, os.ErrNotExist) {
+		return resolved, err
 	}
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
+	if errors.Is(err, os.ErrNotExist) && filepath.Dir(absolute) != absolute {
+		parent, err = revocationRoot(filepath.Dir(absolute))
+	}
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(absolute)), nil
+}
+
+// ErrNotApproved reports that no stored grant matches the project.
+var ErrNotApproved = errors.New("no SCIP approval found")
+
+// grantFile locates the stored grant of root. An existing directory also matches
+// by identity, so another spelling of its path still finds the grant.
+func grantFile(root string) (string, error) {
 	path, err := filename(root)
 	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return path, err
+	}
+	dir := filepath.Dir(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	info, statErr := os.Stat(root)
+	for _, entry := range entries {
+		var g grant
+		candidate := filepath.Join(dir, entry.Name())
+		if statErr != nil || !strings.HasSuffix(entry.Name(), ".json") || readJSON(candidate, &g, 64<<10) != nil || entry.Name() != key(g.Root)+".json" {
+			continue
+		}
+		if other, err := os.Stat(g.Root); err == nil && os.SameFile(info, other) {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("%w for %s", ErrNotApproved, root)
+}
+
+// Disable revokes the grant, also for a project directory that no longer exists.
+// It returns ErrNotApproved if there is none, so a mistyped path is not mistaken
+// for a revocation. Previous results cannot be reused after re-enabling.
+func Disable(root string) error {
+	root, err := revocationRoot(root)
+	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	path, err := grantFile(root)
+	if err != nil {
 		return err
 	}
-	return nil
+	return os.Remove(path)
 }
 
 func approved(root string) (grant, bool) {

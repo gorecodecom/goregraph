@@ -30,8 +30,10 @@ the command after installing another indexer or moving it. Approvals apply to
 individual project roots. No neighboring project is automatically approved.
 
 Use `goregraph setup . --disable-scip` to revoke authorization. This leaves the
-ordinary watcher running. A running external tool is asked to stop. Previous
-private caches remain on disk but cannot be reused after a new grant.
+ordinary watcher running and also works with the path of a deleted project.
+If no approval matches the path, the command reports an error.
+A running external tool is asked to stop. Previous private caches remain on
+disk but cannot be reused after a new grant.
 
 ## Daily use
 
@@ -39,7 +41,9 @@ Use the [plugin](agent-plugins.md) or your existing MCP registration once.
 The worker checks for new approvals in the background and receives normal
 watcher update notifications. One worker runs tools sequentially. Unchanged
 inputs reuse cached references. Failures back off for five minutes for the
-same inputs. The normal static graph remains available during that time.
+same inputs. If inputs change during indexing, the worker retries once right
+away, then waits five minutes, doubling up to one hour. An indexer that rewrites
+project files on every run therefore stays `stale`. The normal static graph remains available during that time.
 
 Run `goregraph setup .` to see live status or check the last
 [dashboard snapshot](scip-dashboard.md). Adaptive local MCP context can add
