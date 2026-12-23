@@ -107,19 +107,20 @@ func TestProgressReportsWorkWithoutConfusingHeartbeatsAndClearsFinishedAttempts(
 func updateSummaryAfter(t *testing.T, root Root, update func(func(scan.BuildEvent)) error) *UpdateSummary {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- RunWithProgress(ctx, root, update) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
 	waitFor(t, func() bool {
 		status, _ := GetStatus(root)
 		return status.LastUpdate != nil
 	})
 	status, err := GetStatus(root)
 	if err != nil {
-		t.Fatal(err)
-	}
-	cancel()
-	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	return status.LastUpdate
