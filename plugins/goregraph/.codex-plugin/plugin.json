@@ -1,0 +1,17 @@
+{
+  "name": "goregraph",
+  "version": "1.4.5",
+  "description": "Local code intelligence with source-backed context for coding agents.",
+  "author": {
+    "name": "GoreCode"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "GoreGraph",
+    "shortDescription": "Explore local code and dependencies with source evidence.",
+    "developerName": "GoreCode",
+    "category": "Productivity",
+    "capabilities": ["Read"]
+  }
+}

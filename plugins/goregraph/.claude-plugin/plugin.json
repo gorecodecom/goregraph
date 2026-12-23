@@ -1,0 +1,8 @@
+{
+  "name": "goregraph",
+  "version": "1.4.5",
+  "description": "Local code intelligence with source-backed context for coding agents.",
+  "author": {
+    "name": "GoreCode"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "goregraph": {
+      "type": "stdio",
+      "command": "goregraph",
+      "args": ["mcp", "--protocol", "adaptive-v2"]
+    }
+  }
+}
