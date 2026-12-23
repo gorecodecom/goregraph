@@ -79,6 +79,8 @@ func Run(args []string, stdout, stderr io.Writer) (code int) {
 		return runWatch(args[1:], stdout, stderr)
 	case "context":
 		return runContext(args[1:], stdout, stderr)
+	case "affected":
+		return runAffected(args[1:], stdout, stderr)
 	case "setup":
 		return runSetup(args[1:], stdout, stderr)
 	case "team":
