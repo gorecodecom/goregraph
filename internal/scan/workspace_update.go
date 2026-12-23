@@ -71,7 +71,8 @@ func WorkspaceUpdatePlanWithOptions(ctx context.Context, root string, cfg config
 func WorkspaceWatcherUpdatePlan(ctx context.Context, root string, cfg config.Config, target BuildTarget, options BuildOptions, deferred []string) (WorkspaceUpdatePlanRecord, error) {
 	waiting := make(map[string]bool, len(deferred))
 	for _, path := range deferred {
-		waiting[path] = true
+		// Discovered projects record slash-separated paths on every platform.
+		waiting[filepath.ToSlash(path)] = true
 	}
 	return workspaceUpdatePlan(ctx, root, cfg, target, options, waiting)
 }
