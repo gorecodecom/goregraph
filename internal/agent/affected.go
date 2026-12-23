@@ -42,7 +42,7 @@ type Dependency struct {
 // Affected reads existing projections only. SCIP references are request-local.
 func Affected(root string, changed []string, refs []scip.Reference, depth int) (AffectedReport, error) {
 	var report AffectedReport
-	err := scan.WithExistingOutputRead(context.Background(), root, func() error {
+	err := scan.WithOutputRead(context.Background(), root, func() error {
 		loaded, err := loadContextIndex(ContextRequest{Root: root})
 		if err != nil {
 			return err
@@ -84,6 +84,7 @@ func newImpactGraph(loaded loadedContextIndex) impactGraph {
 			g.tests[file] = true
 		}
 	}
+	g.addCodeFiles(loaded)
 	for _, edge := range loaded.Index.Edges {
 		switch edge.Kind {
 		case "call", "use", "reference", "import", "test_target", "persistence", "implements", "extends", "http_contract", "consumes_endpoint":
@@ -100,6 +101,34 @@ func newImpactGraph(loaded loadedContextIndex) impactGraph {
 		g.incoming[to] = append(g.incoming[to], Dependency{File: from, DependsOn: to, Kind: edge.Kind, Line: lines[edge.FromFactID], TargetLine: lines[edge.ToFactID]})
 	}
 	return g
+}
+
+// addCodeFiles adds indexed source files that declare no symbol of their own, such
+// as entry points or test files, and the relative imports resolved between them.
+func (g impactGraph) addCodeFiles(loaded loadedContextIndex) {
+	names := make([]string, len(loaded.Index.AuditSources))
+	for i, source := range loaded.Index.AuditSources {
+		if source.Kind != "code" || !validImpactPath(source.File) || (loaded.Workspace && !validImpactPath(source.Project)) {
+			continue
+		}
+		names[i] = source.File
+		if loaded.Workspace {
+			names[i] = source.Project + "/" + source.File
+		}
+		g.projects[names[i]] = source.Project
+	}
+	for i, source := range loaded.Index.AuditSources {
+		if names[i] == "" {
+			continue
+		}
+		prefix := strings.TrimSuffix(names[i], source.File)
+		for _, ref := range source.References {
+			to := prefix + ref.File
+			if _, ok := g.projects[to]; ok && to != names[i] {
+				g.incoming[to] = append(g.incoming[to], Dependency{File: names[i], DependsOn: to, Kind: ref.Kind, Line: ref.Line})
+			}
+		}
+	}
 }
 
 func validImpactPath(file string) bool {

@@ -170,6 +170,28 @@ func TestAffectedAutomaticallyUsesOnlyFreshScopedSCIP(t *testing.T) {
 	}
 }
 
+func TestAutomaticSCIPAcceptsIndexedCodeWithoutSymbols(t *testing.T) {
+	root, err := pathutil.Resolve(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"lib.ts", "main.ts", "notes.md", "unindexed.ts"} {
+		writeSourceFile(t, root, path, "\n")
+	}
+	loaded := loadedContextIndex{ScopeRoot: root, Index: scan.AgentContextIndexRecord{
+		Facts:        []scan.AgentContextFactRecord{{ID: "lib", Kind: "symbol", File: "lib.ts", Line: 1}},
+		AuditSources: []scan.AgentAuditSource{{File: "main.ts", Kind: "code"}, {File: "notes.md", Kind: "documentation"}},
+	}}
+	var refs []scip.Reference
+	for _, path := range []string{"main.ts", "notes.md", "unindexed.ts"} {
+		refs = append(refs, scip.Reference{DefinitionPath: "lib.ts", DefinitionLine: 1, ReferencePath: path, ReferenceLine: 1})
+	}
+	got, err := traceAffectedWithSCIP(loaded, root, []string{"lib.ts"}, nil, 5, testSCIPProvider(root, "ready", refs))
+	if err != nil || got.SCIP == nil || got.SCIP.Accepted != 1 || len(got.Dependents) != 1 || got.Dependents[0].File != "main.ts" {
+		t.Fatalf("impact: %+v %v", got, err)
+	}
+}
+
 func TestAutomaticSCIPRejectsEscapingSource(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink support depends on Windows account")

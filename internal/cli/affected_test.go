@@ -139,3 +139,61 @@ func TestAffectedSCIPOverlay(t *testing.T) {
 		}
 	}
 }
+
+func TestAffectedAfterPlainProjectBuild(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":  "module sample\n\ngo 1.23\n",
+		"main.go": "package main\n\nfunc main() { greet() }\n\nfunc greet() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"build", "all", root}, {"affected", root, "--file", "main.go"}} {
+		var out, diag bytes.Buffer
+		if code := Run(args, &out, &diag); code != 0 {
+			t.Fatalf("%v: code %d: %s", args, code, diag.String())
+		}
+	}
+}
+
+func TestAffectedIncludesFilesWithoutSymbols(t *testing.T) {
+	for _, workspace := range []bool{false, true} {
+		root := t.TempDir()
+		project, prefix, build := root, "", []string{"build", "all", root}
+		if workspace {
+			project, prefix = filepath.Join(root, "services", "web"), "services/web/"
+			build = []string{"workspace", "build", "all", root}
+		}
+		if err := os.MkdirAll(filepath.Join(project, "src"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{
+			"package.json": "{\"name\":\"sample\"}",
+			"src/lib.ts":   "export function greet() { return \"hi\"; }\n",
+			"src/main.ts":  "import { greet } from \"./lib\";\nconsole.log(greet());\n",
+		} {
+			if err := os.WriteFile(filepath.Join(project, name), []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run := func(args ...string) string {
+			t.Helper()
+			var out, diag bytes.Buffer
+			if code := Run(args, &out, &diag); code != 0 {
+				t.Fatalf("%v: code %d: %s", args, code, diag.String())
+			}
+			return out.String()
+		}
+		run(build...)
+		var report agent.AffectedReport
+		if err := json.Unmarshal([]byte(run("affected", root, "--file", prefix+"src/lib.ts")), &report); err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Dependents) != 1 || report.Dependents[0].File != prefix+"src/main.ts" || report.Dependents[0].Line != 1 {
+			t.Errorf("workspace %t: dependents = %+v", workspace, report.Dependents)
+		}
+		run("affected", root, "--file", prefix+"src/main.ts")
+	}
+}

@@ -11,20 +11,22 @@ goregraph affected . --file src/order.ts --scip /tmp/index.scip
 ```
 
 Pass a clean path relative to the supplied root for each changed file. A file
-must have indexed facts. If the root belongs to a larger indexed workspace,
+must be part of the index. If the root belongs to a larger indexed workspace,
 results include the workspace-relative prefix and can reach other projects.
 Use the workspace root for changes across projects. An unindexed path fails
-the request, including a new file without facts. For a deletion, use a
+the request, including a new file. For a deletion, use a
 snapshot that still contains the original path.
 
 The report follows incoming calls, uses, references, imports, inheritance,
-implementation, persistence, HTTP and test links between files. Each dependent
+implementation, persistence, HTTP and test links between files. Relative
+imports in JavaScript and TypeScript also count for files without symbols of
+their own, such as entry points. Each dependent
 has one shortest witness. Follow `depends_on` back to a changed file. For
 ordinary links, line numbers identify indexed facts. For SCIP, they mark the
 reference and definition. When several links explain a file, only one is
 shown. The optional [SCIP](scip.md) summary counts matching cross-file
 references across the artifact, including those outside the selected paths.
-Only files with existing facts participate. An explicit file takes precedence
+Only indexed files participate. An explicit file takes precedence
 over automatic references and lasts one invocation.
 
 The analysis is conservative at file granularity. For example, callers of two

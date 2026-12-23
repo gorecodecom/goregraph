@@ -100,6 +100,13 @@ func currentIndexedSCIP(loaded loadedContextIndex, project indexedSCIPProject, p
 			files[fact.File] = true
 		}
 	}
+	// Entry points and similar files can reference code without declaring a symbol.
+	for _, source := range loaded.Index.AuditSources {
+		if source.Kind == "code" && (!loaded.Workspace || source.Project == project.name) &&
+			validImpactPath(source.File) && !sourceReadGeneratedPath(source.File) {
+			files[source.File] = true
+		}
+	}
 	checked := map[string]bool{}
 	allowed := func(path string) bool {
 		if !files[path] {
