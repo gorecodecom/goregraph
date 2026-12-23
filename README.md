@@ -210,6 +210,8 @@ Verify the installed binary:
 goregraph version
 ```
 
+The macOS release binaries require macOS 13 or later.
+
 Upgrade an existing Homebrew installation:
 
 ```bash

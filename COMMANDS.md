@@ -1904,7 +1904,7 @@ Expected output:
 goregraph 1.3.0
 commit: dev
 built: unknown
-go: go1.23.x
+go: go1.27.x
 platform: darwin/arm64
 schema: 3
 ```

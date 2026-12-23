@@ -569,7 +569,9 @@ release adds language analysis and process lifecycle improvements while retainin
    goregraph version
    ```
 
-The release workflow pins GoReleaser to `v2.15.2` because GoreGraph uses a Homebrew Formula through `brews` for the desired `brew install gorecodecom/tap/goregraph` command. Newer GoReleaser versions mark `brews` as deprecated in favor of casks, but casks would change the install model.
+The release workflow pins GoReleaser to `v2.20.7`. GoreGraph uses a Homebrew Formula through `brews` for the desired `brew install gorecodecom/tap/goregraph` command. This version marks `brews` as deprecated in favor of casks but still generates the formula, so `goreleaser check` exits with a deprecation error while the release succeeds. Casks would change the install model. Before raising the pin, confirm with `goreleaser release --snapshot --clean` that `dist/homebrew/Formula/goregraph.rb` is still written.
+
+CI and release builds use the latest Go 1.27 patch release for current standard library security fixes. Binaries built with Go 1.27 require macOS 13 or later. `go.mod` keeps Go 1.23 as the minimum for source builds.
 
 ## Homebrew
 
