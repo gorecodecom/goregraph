@@ -328,6 +328,7 @@ type EffectivenessAttempt struct {
 	Treatment               string                 `json:"treatment"`
 	SnapshotID              string                 `json:"snapshot_id"`
 	CandidateCommit         string                 `json:"candidate_commit"`
+	EnvironmentID           string                 `json:"environment_id,omitempty"`
 	Repetition              int                    `json:"repetition"`
 	Completed               bool                   `json:"completed"`
 	Correct                 bool                   `json:"correct"`
