@@ -43,6 +43,7 @@ type callParams struct {
 }
 
 type Options struct {
+	publishedRoot   string
 	ProtocolVersion string
 	ExpertTools     bool
 	session         *agent.ContextSession
@@ -100,6 +101,12 @@ func tools(options Options) []map[string]any {
 	}
 	contextTool["description"] = contextTool["description"].(string) + "\n\n" + taskContextParameterInstruction() + "\n\n" + taskContextRuntimeInstruction
 	listed := []map[string]any{contextTool}
+	if options.publishedRoot != "" {
+		schema := contextTool["inputSchema"].(map[string]any)
+		delete(schema["properties"].(map[string]any), "root")
+		contextTool["description"] = "Read the server's published snapshot only. Omit root. Local files and local edits may differ. Do not mix local reads with snapshot evidence. " + contextTool["description"].(string)
+		return listed
+	}
 	if options.ExpertTools {
 		listed = append(listed, legacyTools()...)
 	}
@@ -192,6 +199,15 @@ func tool(name, description string) map[string]any {
 }
 
 func callTool(options Options, name string, args map[string]any) (string, error) {
+	if options.publishedRoot != "" {
+		if name != "task_context" {
+			return "", fmt.Errorf("unknown tool: %s", name)
+		}
+		if _, ok := args["root"]; ok {
+			return "", fmt.Errorf("root is fixed by the server, omit root")
+		}
+		return taskContext(args, options.ProtocolVersion, options.session, options.publishedRoot)
+	}
 	if name == "task_context" {
 		return callTaskContextWithProtocol(args, options.ProtocolVersion, options.session)
 	}
@@ -260,6 +276,10 @@ func callTaskContext(args map[string]any) (string, error) {
 }
 
 func callTaskContextWithProtocol(args map[string]any, protocol string, session *agent.ContextSession) (string, error) {
+	return taskContext(args, protocol, session, "")
+}
+
+func taskContext(args map[string]any, protocol string, session *agent.ContextSession, publishedRoot string) (string, error) {
 	for name := range args {
 		switch name {
 		case "root", "query", "budget_tokens", "max_files", "previous_context_id", "mode":
@@ -311,7 +331,11 @@ func callTaskContextWithProtocol(args map[string]any, protocol string, session *
 			return "", fmt.Errorf("task_context mode must be audit or review")
 		}
 	}
+	if publishedRoot != "" {
+		root = publishedRoot
+	}
 	pack, err := session.BuildContext(agent.ContextRequest{
+		Published:         publishedRoot != "",
 		Mode:              mode,
 		ProtocolVersion:   protocol,
 		Root:              root,

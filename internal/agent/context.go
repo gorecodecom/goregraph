@@ -35,6 +35,7 @@ const (
 )
 
 type ContextRequest struct {
+	Published         bool   `json:"-"`
 	Mode              string `json:"mode,omitempty"`
 	Root              string `json:"root,omitempty"`
 	Query             string `json:"query"`
@@ -207,8 +208,15 @@ func BuildContext(request ContextRequest) (ContextPack, error) {
 	if err != nil {
 		return ContextPack{}, err
 	}
-	watcher := inspectContextWatcher(request.Root)
 	var pack ContextPack
+	if request.Published {
+		err = scan.WithExistingOutputRead(context.Background(), request.Root, func() error {
+			pack, err = buildContext(request)
+			return err
+		})
+		return pack, err
+	}
+	watcher := inspectContextWatcher(request.Root)
 	err = scan.WithOutputRead(context.Background(), request.Root, func() error {
 		pack, err = buildContext(request)
 		return err
