@@ -29,9 +29,11 @@ An excluded project's existing outputs remain on disk.
 
 On macOS with cgo, a workspace watcher uses FSEvents to wake its file checks.
 Events are hints. The normal snapshot still decides whether inputs changed.
-The watcher also checks after 45 seconds of idle time, subject to scheduling
-and check duration. Without a native stream, the idle interval increases
-gradually up to the same limit. Active changes still use the settle window.
+With events, the watcher also checks after 45 seconds of idle time, subject to
+scheduling and check duration. Without a native stream it keeps polling every
+few seconds, less often when a check itself takes long. This applies to Linux,
+Windows and the release binaries, which are built without cgo. Active changes
+still use the settle window.
 
 If a project's files change during analysis or project output validation,
 the automatic workspace update discards the incomplete stage. It retries

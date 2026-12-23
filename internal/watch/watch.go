@@ -46,8 +46,12 @@ var (
 	maxCheckInterval = 30 * time.Second
 )
 
-// Keep this below the file-check staleness threshold, including ticker jitter.
-const maxIdleCheckInterval = 45 * time.Second
+// idleCheckInterval spaces safety checks while native file events wake the
+// watcher. Keep it below the file-check staleness threshold, including ticker jitter.
+const idleCheckInterval = 45 * time.Second
+
+// startFileEvents opens the native event stream; tests replace it.
+var startFileEvents = watchFileEvents
 
 const heartbeatLimit = 10 * time.Second
 
@@ -960,13 +964,12 @@ func runWatcherWithSettler(ctx context.Context, root Root, update func(context.C
 	var changes <-chan struct{}
 	if root.Workspace {
 		var stop func()
-		changes, stop = watchFileEvents(root.Path)
+		changes, stop = startFileEvents(root.Path)
 		if stop != nil {
 			defer stop()
 		}
 	}
 	var nextIdleCheck time.Time
-	idleInterval := pollInterval
 	pace := func(started time.Time) {
 		nextCheck = time.Time{}
 		if delay := min(max(time.Duration(checkDutyFactor)*time.Since(started), pollInterval), maxCheckInterval); delay > pollInterval {
@@ -1023,7 +1026,6 @@ func runWatcherWithSettler(ctx context.Context, root Root, update func(context.C
 			pace(checkStarted)
 			if err != nil {
 				nextIdleCheck = time.Time{}
-				idleInterval = pollInterval
 				if cause := shutdownCause(ctx, err); cause != "" {
 					requestShutdown(cause)
 					return nil
@@ -1033,15 +1035,11 @@ func runWatcherWithSettler(ctx context.Context, root Root, update func(context.C
 			}
 			checked()
 			if current == previous {
-				if root.Workspace && (settler == nil || len(settler.deferred) == 0) {
-					idleInterval = min(2*idleInterval, maxIdleCheckInterval)
-					if changes != nil {
-						idleInterval = maxIdleCheckInterval
-					}
-					nextIdleCheck = time.Now().Add(idleInterval)
-				} else if settler != nil {
-					nextIdleCheck = time.Time{}
-					idleInterval = pollInterval
+				// Without native events nothing would wake the watcher early, so
+				// it keeps polling at the regular pace.
+				nextIdleCheck = time.Time{}
+				if changes != nil && (settler == nil || len(settler.deferred) == 0) {
+					nextIdleCheck = time.Now().Add(idleCheckInterval)
 				}
 				pending, firstChangeAt = "", time.Time{}
 				if !retryAt.IsZero() && !time.Now().Before(retryAt) {
@@ -1052,7 +1050,6 @@ func runWatcherWithSettler(ctx context.Context, root Root, update func(context.C
 				continue
 			}
 			nextIdleCheck = time.Time{}
-			idleInterval = pollInterval
 			starved := !firstChangeAt.IsZero() && time.Since(firstChangeAt) >= maxPendingAge
 			if current != pending {
 				pending, changedAt = current, time.Now()
@@ -1080,7 +1077,7 @@ func runWatcherWithSettler(ctx context.Context, root Root, update func(context.C
 }
 
 // checkDue consumes a native change notification or requests a periodic check
-// once its deadline expires. A nil channel leaves bounded polling in place.
+// once its deadline expires. A nil channel leaves only the deadline.
 func checkDue(now, deadline time.Time, changes <-chan struct{}) bool {
 	select {
 	case <-changes:
